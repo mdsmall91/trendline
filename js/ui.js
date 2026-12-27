@@ -14,7 +14,7 @@
   /* Bumped by hand on each deploy, and shown under Setup → Version.
      Its only job is to let "it still looks old" be answered with a
      number instead of a guess. Keep it in step with CACHE in sw.js. */
-  var BUILD = '2026-12-27.35';
+  var BUILD = '2026-12-27.36';
 
   /* THE HALF-DEPLOYED PAGE
 
@@ -46,9 +46,9 @@
 
      The element named below has to exist in the CURRENT markup and be
      one this file would not work without. It was #quickAddCard until
-     that card was deleted, then the insight card; a guard pointing at
+     that card was deleted, then the insight card, then the deficit; a guard pointing at
      something since deleted is a reload loop that ships silently. */
-  if (!$('deficitBox')) {
+  if (!$('nextCard')) {
     var RELOADED = 'tl.staleShell';
     var tried = false;
     try { tried = !!sessionStorage.getItem(RELOADED); } catch (e) {}
@@ -1342,11 +1342,77 @@
     return ACTIVITY_LABEL[w.activity] || 'Session';
   }
 
-  function renderTrain(D) {
-    renderLiveSession(D);
+  /* What the Train screens need to know about history, worked out once
+     per render: the program, what is next, and how the week stands. */
+  function trainState() {
+    var st = Store.settings(), all = Store.workouts(), today = WL.todayKey();
+    var program = Train.activeProgram(Store.plans('program'), all, st.activeProgramId, Store.plan);
+    var perWeek = 2;
+    if (program) {
+      var seen = {};
+      program.schedule.forEach(function (d) { seen[d.day] = 1; });
+      perWeek = Object.keys(seen).length;
+    }
+    return {
+      all: all, today: today, program: program, perWeek: perWeek,
+      next: Train.nextWorkout({ program: program, planById: Store.plan, workouts: all, today: today }),
+      week: Train.consistency(all, today, st.trainGoals, perWeek)
+    };
+  }
 
-    var list = Store.workoutsFor(day);
+  /* The workout being done. Usually today's; just after midnight it is
+     still last night's, and it must not vanish between two sets. */
+  function liveWorkout() {
+    var w = Store.openSession(day);
+    if (w || day !== WL.todayKey()) return w;
+    var prev = Store.openSession(WL.addDays(day, -1));
+    if (!prev) return null;
+    var last = prev.createdAt;
+    (prev.sets || []).forEach(function (r) { if (r.at && r.at > last) last = r.at; });
+    return Date.now() - Date.parse(last) < 4 * 3600000 ? prev : null;
+  }
+
+  function dayName(key) {
+    var diff = WL.daysBetween(WL.todayKey(), key);
+    if (diff === 0) return 'today';
+    if (diff === 1) return 'tomorrow';
+    if (diff === -1) return 'yesterday';
+    return WL.fromKey(key).toLocaleDateString(undefined, Math.abs(diff) < 7
+      ? { weekday: 'long' } : { month: 'short', day: 'numeric' });
+  }
+
+  function plural(n, word) { return fmt(n) + ' ' + word + (n === 1 ? '' : 's'); }
+
+  /* About how long a workout runs: rest plus time under the bar. */
+  function planMinutes(items) {
+    var sec = 0;
+    items.forEach(function (it) {
+      var work = it.unit === 'minutes' ? (it.min || 10) * 60 : it.scope === 'per_side' ? 80 : 45;
+      sec += (it.sets || 1) * (work + (it.unit === 'minutes' ? 0 : (it.rest || 60)));
+    });
+    return Math.max(5, Math.round(sec / 300) * 5);
+  }
+
+  function renderTrain(D) {
+    var T = trainState(), live = liveWorkout(), list = Store.workoutsFor(day);
     var stepRec = Store.stepsOn(day);
+
+    renderLiveSession(live, T);
+    renderNudge(T, live);
+
+    /* With a workout running, the workout is the page. */
+    ['nextCard', 'weekCard', 'stepsCard', 'loggedCard', 'quickCard'].forEach(function (id) {
+      $(id).hidden = !!live;
+    });
+    $('trainSeg').hidden = !!live && trainView === 'today';
+    $('doneCard').hidden = true;
+    $('staleCard').hidden = true;
+    if (!live) {
+      renderDone(T, list);
+      renderStale(T);
+      renderNext(T);
+      renderWeek(T);
+    }
 
     if (document.activeElement !== $('stepsInput')) {
       $('stepsInput').value = (stepRec && stepRec.steps) ? stepRec.steps : '';
@@ -1360,7 +1426,7 @@
       $('stepsHint').textContent = 'One number for the whole day. Saving again replaces it rather than adding to it.';
     }
 
-    var sessions = list.filter(function (w) { return w.kind !== 'steps'; });
+    $('loggedTitle').textContent = 'Logged ' + dayName(day);
     $('workoutLog').innerHTML = list.map(function (w) {
       var kc = WL.workoutKcal(w, D.profile);
       var sub = [];
@@ -1381,22 +1447,6 @@
     }).join('') ||
       '<li><span class="empty" style="flex:1">Nothing logged for this day.</span></li>';
 
-    var t = D.training;
-    $('trainStats').innerHTML = [
-      { k: 'Worked off', v: D.hasWeight ? fmt(t.gross) : '\u2014', n: 'net calories' },
-      { k: 'Added to today', v: D.hasWeight ? '+' + fmt(t.credit) : '\u2014', n: D.measured ? 'already in your burn' : 'half of it' },
-      { k: 'Sessions', v: String(sessions.length), n: stepRec ? 'plus steps' : '' },
-      { k: 'Eat up to', v: D.hasWeight ? fmt(D.target.target + t.credit) : '\u2014', n: 'cal today' }
-    ].map(function (x) {
-      return '<div class="stat"><div class="k">' + esc(x.k) + '</div><div class="v">' + esc(x.v) +
-        '</div><div class="n">' + esc(x.n || '') + '</div></div>';
-    }).join('');
-
-    $('trainNote').textContent = 'Every number here is net \u2014 what the activity cost above sitting ' +
-      'still for the same minutes. ' + (D.measured
-        ? 'Your measured burn already includes your training, so none of it is added to your food.'
-        : 'Half of it comes back as food until your burn is measured from your own log.');
-
     $('trainToday').hidden = trainView !== 'today';
     $('trainWorkouts').hidden = trainView !== 'workouts';
     $('trainExercises').hidden = trainView !== 'exercises';
@@ -1405,16 +1455,174 @@
     if (trainView === 'exercises') renderExerciseIndex();
   }
 
+  /* ---- what is next ---- */
+
+  function renderNext(T) {
+    var html = '', n = T.next;
+    if (day !== T.today) {
+      $('nextLabel').textContent = 'Looking at ' + dayName(day);
+      $('nextBody').innerHTML = '<div class="hint" style="margin-top:0">Workouts start on today\u2019s ' +
+        'page.</div><button class="btn primary tap" data-next="today" style="margin-top:var(--s-3)">Go to today</button>';
+      return;
+    }
+    if (!n) {
+      $('nextLabel').textContent = 'Pick a schedule';
+      if (!Gym.ready()) {
+        html = '<div class="hint" style="margin-top:0">' + esc(gymError || 'Loading\u2026') + '</div>';
+      } else {
+        html = '<div class="hint" style="margin-top:0">Choose how often you can train on a normal ' +
+          'week. The next workout will be waiting here each time.</div><ul class="list">' +
+          Gym.programs().map(function (p) {
+            return '<li><button class="rowedit" data-pick="' + esc(p.id) + '"><span class="name"><b>' +
+              esc(p.name) + '</b><small>' + plural(p.days_per_week, 'day') + ' a week</small></span>' +
+              '<span class="kcal">Use</span></button></li>';
+          }).join('') + '</ul>';
+      }
+      $('nextBody').innerHTML = html;
+      return;
+    }
+
+    var items = n.plan.items, trainedToday = n.last === T.today;
+    var when = !n.last ? 'Day 1 of ' + esc(n.program.name)
+      : n.isDue ? (n.daysSince > 9 ? 'It has been ' + n.daysSince + ' days. Go easy and just get this one in.'
+        : 'Ready today. Last workout was ' + dayName(n.last) + '.')
+      : trainedToday ? 'You trained today. This one is planned for ' + dayName(n.due) + '.'
+      : 'Rest day. This one is planned for ' + dayName(n.due) + ', or do it now.';
+    $('nextLabel').textContent = n.isDue ? 'Today\u2019s workout' : 'Next workout';
+    html = '<div class="next-name">' + esc(n.plan.name) + '</div>' +
+      '<div class="next-when">' + when + '</div>' +
+      '<div class="hint">' + plural(items.length, 'exercise') + ', about ' + planMinutes(items) + ' min: ' +
+        esc(items.map(function (it) { return it.name; }).join(', ')) + '</div>' +
+      '<button class="btn ' + (n.isDue ? 'primary' : '') + ' bigdone" data-next="full">Start</button>';
+    if (items.length > 3) {
+      html += '<button class="btn ghost tap" data-next="short">Short on time? First 3 exercises, about ' +
+        planMinutes(items.slice(0, 3)) + ' min</button>';
+    }
+    $('nextBody').innerHTML = html;
+  }
+
+  /* ---- the week ---- */
+
+  function renderWeek(T) {
+    var c = T.week;
+    $('weekDots').innerHTML = c.week.map(function (d) {
+      var name = WL.fromKey(d.date).toLocaleDateString(undefined, { weekday: 'long' });
+      return '<span class="wd' + (d.trained ? ' on' : '') + (d.today ? ' now' : '') + '" role="img" aria-label="' +
+        esc(name + (d.trained ? ', trained' : '')) + '"><i>' + (d.trained ? '\u2713' : '') + '</i>' +
+        esc(name.charAt(0)) + '</span>';
+    }).join('');
+    $('weekStreak').hidden = c.streak < 1;
+    $('weekStreak').textContent = c.streak + '-week streak';
+    $('weekLine').textContent = c.done + ' of ' + c.goal + ' done. ' + Train.weekLine(c);
+    var more = [];
+    if (c.total) more.push(plural(c.total, 'workout') + ' in all, ' + (Train.nextMilestone(c.total) - c.total) +
+      ' to go until ' + fmt(Train.nextMilestone(c.total)));
+    if (c.best > c.streak) more.push('best streak ' + plural(c.best, 'week'));
+    $('weekMore').textContent = more.length ? more.join(' \u00b7 ') + '.' : '';
+    $('goalVal').textContent = c.goal;
+    $('goalDown').disabled = c.goal <= 1;
+    $('goalUp').disabled = c.goal >= 7;
+  }
+
+  /* The same thing in one line on the Today tab, because that is the
+     screen that opens every day. */
+  function renderNudge(T, live) {
+    var box = $('trainNudge'), n = T.next, c = T.week;
+    box.hidden = day !== T.today || (!live && !n);
+    if (box.hidden) return;
+    var title, sub = c.done + ' of ' + c.goal + ' this week' +
+      (c.streak ? ' \u00b7 ' + c.streak + '-week streak' : '');
+    if (live) {
+      var k = countDone(live);
+      title = 'Workout in progress'; sub = live.name + ', ' + k.done + ' of ' + k.total + ' sets';
+    } else if (n.last === T.today) title = 'Workout done';
+    else if (n.isDue) title = 'Today: ' + n.plan.name;
+    else title = 'Rest day. Next: ' + n.plan.name;
+    $('nudgeTitle').textContent = title;
+    $('nudgeSub').textContent = sub;
+    $('nudgeGo').textContent = live ? 'Resume' : n.last === T.today ? 'See it' : n.isDue ? 'Go' : 'View';
+  }
+
+  /* ---- after a workout ---- */
+
+  function recordText(r) {
+    if (r.type === 'weight') return fmt(r.load) + ' lb \u00d7 ' + fmt(r.reps) + ', heaviest yet (was ' + fmt(r.was) + ' lb)';
+    var unit = r.unit === 'reps' ? 'reps' : r.unit;
+    return fmt(r.reps) + ' ' + unit + (r.load ? ' at ' + fmt(r.load) + ' lb' : '') + ', most yet (was ' + fmt(r.was) + ')';
+  }
+
+  function renderDone(T, list) {
+    var w = list.filter(function (x) {
+      return x.finishedAt && Train.doneSets(x).length && countDone(x).total;
+    }).pop();
+    $('doneCard').hidden = !w;
+    if (!w) return;
+    var c = countDone(w), vol = sessionVolume(w), best = Train.records(T.all, w);
+    var prev = Train.previousOf(T.all, w), prevVol = prev ? sessionVolume(prev) : 0;
+
+    var stats = [{ k: 'Minutes', v: fmt(w.minutes || 0) }, { k: 'Sets', v: String(c.done) }];
+    if (vol) stats.push({ k: 'Pounds moved', v: fmt(vol), n: prevVol && vol > prevVol
+      ? 'up ' + fmt(vol - prevVol) + ' on last time' : '' });
+    if (best.length) stats.push({ k: 'New bests', v: String(best.length) });
+
+    var html = '<h2>Workout done</h2><div class="next-name">' + esc(w.name) + '</div><div class="stats" ' +
+      'style="margin-top:var(--s-3)">' + stats.map(function (x) {
+        return '<div class="stat"><div class="k">' + x.k + '</div><div class="v">' + x.v + '</div><div class="n">' +
+          (x.n || '') + '</div></div>';
+      }).join('') + '</div>';
+    if (best.length) {
+      html += '<ul class="list bests">' + best.map(function (r) {
+        return '<li><span class="name"><b>' + esc(r.name) + '</b><small>' + esc(recordText(r)) + '</small></span></li>';
+      }).join('') + '</ul>';
+    }
+    if (day === T.today) {
+      html += '<div class="weekline">' + (Train.isMilestone(T.week.total)
+        ? (T.week.total === 1 ? 'First workout logged. ' : 'That is workout number ' + fmt(T.week.total) + '. ') : '') +
+        esc(Train.weekLine(T.week)) + '</div>';
+      var up = [], seen = {};
+      Train.doneSets(w).forEach(function (r) {
+        if (seen[r.ex]) return;
+        seen[r.ex] = 1;
+        var a = adviceFor(r.ex, { min: r.targetMin, max: r.targetMax, rir: r.rirTarget });
+        if (a && a.action === 'increase') up.push(r.name + ' ' + fmt(a.load) + ' lb');
+      });
+      if (up.length) html += '<div class="hint">You earned more weight next time: ' + esc(up.join(', ')) + '.</div>';
+    }
+    $('doneCard').innerHTML = html;
+  }
+
+  /* A workout nobody finished, from an earlier day. It holds real sets,
+     and until it is closed it counts for nothing. */
+  function staleWorkout(T) {
+    return T.all.filter(function (w) {
+      return w.kind === 'lifting' && !w.finishedAt && w.date < T.today &&
+        w.date >= WL.addDays(T.today, -14) && countDone(w).done > 0;
+    }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })[0] || null;
+  }
+
+  function renderStale(T) {
+    var w = day === T.today ? staleWorkout(T) : null;
+    $('staleCard').hidden = !w;
+    if (!w) return;
+    var c = countDone(w);
+    $('staleText').textContent = w.name + ' from ' + dayName(w.date) + ' was never finished. ' +
+      c.done + ' of ' + c.total + ' sets are logged, about ' + Train.activeMinutes(w) + ' minutes.';
+    $('staleCard').dataset.id = w.id;
+  }
+
   /* What the progression model says about an exercise, given the
      prescription in front of you. Returns null when there is nothing
      worth saying rather than a placeholder — a coach that speaks on
-     every rep is a coach nobody reads. */
-  function adviceFor(exId, pres) {
+     every rep is a coach nobody reads.
+
+     `without` leaves one workout out: the one in progress. Counting
+     sets as they are logged would change the advice halfway through. */
+  function adviceFor(exId, pres, without) {
     if (!Gym.ready()) return null;
     var ex = Gym.byId(exId);
     if (!ex) return null;
     return Progress.recommend({
-      history: Store.exerciseHistory(exId),
+      history: Store.exerciseHistory(exId).filter(function (h) { return h.workoutId !== without; }),
       pres: pres,
       loads: Gym.selectableLoads(ex),
       tracking: ex.tracking_mode,
@@ -1437,72 +1645,265 @@
   /* Total external load moved in a session. Zero for bodyweight work,
      which is honest: this measures external load, not effort. */
   function sessionVolume(w) {
-    var rows = Array.isArray(w.sets) ? w.sets : [];
-    var v = 0;
-    rows.forEach(function (r) {
-      if (r && r.done && r.load > 0 && r.reps > 0) v += r.load * r.reps;
-    });
-    if (!v) v = WL.setsVolume(rows);   /* older free-text rows */
-    return Math.round(v);
+    return Train.volume(w) || Math.round(WL.setsVolume(Array.isArray(w.sets) ? w.sets : []));
   }
 
   /* ---------------------------------------------------------------
      THE LIVE SESSION
 
-     One card, one tap per set. The interaction being optimised is the
-     one performed forty times in an hour with a phone in one hand;
-     everything else on this tab can afford to be a screen, this cannot.
+     One exercise at a time with the boxes already filled in, so a set
+     that goes to plan is one tap on one big button. The interaction
+     being optimised is the one performed forty times in an hour with
+     a phone in one hand.
+
+     `draft` is what is in the boxes. It lives here rather than in the
+     inputs because a sync can re-render the page between typing a
+     number and tapping Done.
      --------------------------------------------------------------- */
 
-  function renderLiveSession(D) {
-    var w = Store.openSession(day);
+  var liveFocus = -1;      /* a row in the exercise being worked on */
+  var liveEdit = -1;       /* a logged set being corrected */
+  var liveEnding = false;  /* Finish early was tapped */
+  var liveHow = false;
+  var draft = null;        /* { key, load, reps, rir } */
+
+  function resetLive() {
+    liveFocus = liveEdit = -1; liveEnding = liveHow = false; draft = null;
+    $('lfWin').textContent = ''; $('lfHint').textContent = ''; $('liveMinutes').value = '';
+    clearRest();
+  }
+
+  function setText(r) {
+    return (r.load ? fmt(r.load, 1).replace(/\.0$/, '') + '\u00d7' : '') + fmt(r.reps) +
+      (r.unit === 'seconds' ? 's' : r.unit === 'minutes' ? ' min' : r.unit === 'meters' ? ' m' : '');
+  }
+
+  function rowLoads(r) {
+    var ex = Gym.ready() ? Gym.byId(r.ex) : null;
+    return ex ? Gym.selectableLoads(ex) : [];
+  }
+
+  function currentLive(w) {
+    var sets = w.sets || [];
+    if (liveEdit >= 0 && sets[liveEdit] && sets[liveEdit].done) return liveEdit;
+    liveEdit = -1;
+    return Train.currentRow(sets, liveFocus);
+  }
+
+  function showNumber(input, v) {
+    if (document.activeElement === input) return;
+    input.value = v === null || v === undefined ? '' : v;
+  }
+
+  function suggestedMinutes(w) {
+    /* Logged after the fact, the taps say nothing about the training. */
+    if (WL.toKey(new Date(w.createdAt)) !== w.date) return Math.max(1, countDone(w).done * 3);
+    return Train.activeMinutes(w);
+  }
+
+  function renderLiveSession(w, T) {
     $('liveCard').hidden = !w;
     if (!w) return;
+    var sets = w.sets || [], c = countDone(w), i = currentLive(w);
+    var over = i < 0, ending = over || (liveEnding && liveEdit < 0);
 
     $('liveName').textContent = w.name || 'Workout';
-    var c = countDone(w);
-    $('liveProgress').textContent = c.done + ' / ' + c.total;
+    $('liveProgress').textContent = c.done + ' of ' + c.total + ' sets';
+    $('liveBar').firstElementChild.style.width = (c.total ? 100 * c.done / c.total : 0) + '%';
+    $('liveFocus').hidden = ending;
+    $('liveEnd').hidden = !ending;
+    $('liveFinishEarly').hidden = ending || !c.done;
+    tickLive();
 
-    var rows = w.sets || [];
-    var html = '', lastEx = null;
-    rows.forEach(function (r, i) {
-      if (r.ex !== lastEx) {
-        var ex = Gym.ready() ? Gym.byId(r.ex) : null;
-        var note = ex ? Gym.loadNote(ex) : '';
-        var adv = adviceFor(r.ex, { min: r.targetMin, max: r.targetMax, rir: r.rirTarget });
-        html += '<div class="exhead"><b>' + esc(r.name) + '</b>' +
-          (adv ? '<span class="advice ' + esc(adv.action) + '">' +
-             esc(ADVICE_LABEL[adv.action] || adv.action) +
-             (adv.load ? ' \u00b7 ' + fmt(adv.load) + ' lb' : '') + '</span>' +
-             '<small>' + esc(adv.why) + '</small>' : '') +
-          (note ? '<small>' + esc(note) + '</small>' : '') + '</div>';
-        lastEx = r.ex;
+    var gs = Train.groups(sets);
+    $('liveList').innerHTML = gs.map(function (g) {
+      var here = !ending && g.rows.indexOf(i) >= 0;
+      var logged = g.rows.filter(function (k) { return sets[k].done; })
+        .map(function (k) { return setText(sets[k]); }).join(', ');
+      return '<li><button class="rowedit" data-jump="' + g.rows[0] + '"' + (here ? ' aria-current="true"' : '') +
+        '><span class="name"><b>' + esc(g.name) + '</b><small>' + esc(logged || 'Not started') + '</small></span>' +
+        '<span class="kcal">' + (g.done === g.rows.length ? '\u2713' : g.done + '/' + g.rows.length) +
+        '</span></button></li>';
+    }).join('');
+
+    if (ending) {
+      $('liveEndTitle').textContent = over ? 'All sets done' : 'Finish early?';
+      $('liveKeepGoing').hidden = over;
+      if (document.activeElement !== $('liveMinutes') && !$('liveMinutes').value) {
+        $('liveMinutes').value = suggestedMinutes(w);
       }
-      var target = r.targetMin === r.targetMax ? String(r.targetMin)
-        : r.targetMin + '\u2013' + r.targetMax;
-      var unit = r.unit === 'reps' ? '' : ' ' + r.unit;
-      html += '<div class="setrow' + (r.done ? ' done' : '') + '" data-set="' + i + '">' +
-        '<span class="n">' + r.idx + '</span>' +
-        '<span class="prescribed">' + esc(target + unit) +
-          (r.rirTarget !== null && r.rirTarget !== undefined ? ' @ ' + r.rirTarget + ' RIR' : '') +
-          (r.scope === 'per_side' ? ' each side' : '') + '</span>' +
-        (r.done
-          ? '<span class="actual">' + (r.load ? fmt(r.load) + ' lb \u00d7 ' : '') + fmt(r.reps) +
-            (r.rir !== null && r.rir !== undefined ? ' @ ' + fmt(r.rir) : '') + '</span>'
-          : '<span class="actual todo">\u2014</span>') +
-        '<button class="btn ghost grow-0" data-logset="' + i + '">' +
-          (r.done ? 'Edit' : 'Log') + '</button>' +
-        '</div>';
-    });
-    $('liveSets').innerHTML = html;
-
-    if (document.activeElement !== $('liveMinutes')) {
-      $('liveMinutes').value = w.minutes || '';
+      $('liveHint').textContent = (over ? '' : c.done + ' of ' + c.total + ' sets logged, and they all count. ') +
+        'Minutes come from when you started and your last set. Change them if they look off.';
+      return;
     }
-    $('liveHint').textContent = c.done === c.total && c.total
-      ? 'All sets logged. Add the minutes and finish.'
-      : 'Log each set as you finish it. Closing the app does not lose the workout.';
+
+    var r = sets[i], g = gs.filter(function (x) { return x.rows.indexOf(i) >= 0; })[0];
+    var ex = Gym.ready() ? Gym.byId(r.ex) : null, loads = rowLoads(r);
+    var adv = adviceFor(r.ex, { min: r.targetMin, max: r.targetMax, rir: r.rirTarget }, w.id);
+    var last = Train.lastTime(T.all, r.ex, w);
+    var key = w.id + ':' + i + ':' + r.ex + ':' + (r.done ? 'e' : 'n');
+    /* The catalog can arrive after the first render, bringing advice. */
+    if (!draft || draft.key !== key || (!draft.touched && !draft.adv && adv)) {
+      var p = Train.prefill(sets, i, adv, last);
+      draft = { key: key, load: p.load, reps: p.reps, rir: p.rir, adv: !!adv, touched: false };
+    }
+
+    $('lfCount').textContent = 'Exercise ' + (gs.indexOf(g) + 1) + ' of ' + gs.length;
+    $('lfName').textContent = r.name;
+    $('lfLast').textContent = last
+      ? 'Last time (' + dayName(last.date) + '): ' + last.sets.map(setText).join(', ')
+      : r.rirTarget === null || r.rirTarget === undefined
+        ? 'First time. Stop while your form is still good.'
+        : 'First time. Start light and leave ' + r.rirTarget + ' reps in the tank.';
+    $('lfAdvice').hidden = !last || !adv || adv.action === 'establish';
+    $('lfAdvice').innerHTML = $('lfAdvice').hidden ? '' : '<span class="advice ' + esc(adv.action) + '">' +
+      esc(ADVICE_LABEL[adv.action] || adv.action) + (adv.load ? ' \u00b7 ' + fmt(adv.load) + ' lb' : '') +
+      '</span>' + (g.done ? '' : '<small>' + esc(adv.why) + '</small>');
+
+    $('lfHow').hidden = $('lfSwap').hidden = !ex;
+    $('lfHow').setAttribute('aria-expanded', String(liveHow));
+    $('lfHowBody').hidden = !liveHow || !ex;
+    if (ex) {
+      $('lfHowBody').innerHTML = '<ul>' + (ex.setup || []).concat(ex.cues || [], ex.contraindication_notes || [], Gym.loadNote(ex) || [])
+        .map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    }
+
+    $('lfSets').innerHTML = g.rows.map(function (k, n) {
+      var s = sets[k];
+      return '<button class="' + (s.done ? 'done' : '') + (k === i ? ' now' : '') + '" data-chip="' + k + '"' +
+        (k === i ? ' aria-current="step"' : '') + '><small>Set ' + (n + 1) + '</small>' +
+        (s.done ? esc(setText(s)) : '\u2013') + '</button>';
+    }).join('');
+
+    var note = ex && (ex.equipment || []).indexOf('dumbbell') >= 0 && ex.laterality !== 'unilateral'
+      ? 'Holding two? Use the total.' : '';
+    $('lfLoadRow').hidden = !!ex && !loads.length;
+    $('lfLoadLabel').innerHTML = 'Weight (lb)' + (note ? '<small>' + esc(note) + '</small>' : '');
+    var target = r.targetMin === r.targetMax ? String(r.targetMin) : r.targetMin + '\u2013' + r.targetMax;
+    var unit = r.unit === 'reps' ? 'Reps' : r.unit.charAt(0).toUpperCase() + r.unit.slice(1);
+    $('lfRepsLabel').innerHTML = esc(unit) + '<small>Target ' + esc(target) +
+      (r.scope === 'per_side' ? ' each side' : '') + '</small>';
+    showNumber($('lfLoad'), draft.load);
+    showNumber($('lfReps'), draft.reps);
+    $('lfRirRow').hidden = r.rirTarget === null || r.rirTarget === undefined;
+    Array.prototype.forEach.call($('lfRir').children, function (b) {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.rir) === Math.min(5, draft.rir === null ? -1 : draft.rir)));
+    });
+
+    var setNo = g.rows.indexOf(i) + 1;
+    $('lfDone').textContent = r.done ? 'Save set ' + setNo : 'Done: set ' + setNo + ' of ' + g.rows.length;
+    $('lfUndo').hidden = $('lfCancel').hidden = !r.done;
+    $('lfAddSet').hidden = $('lfSkip').hidden = $('restSound').hidden = r.done;
+    $('restSound').textContent = Store.settings().restSound === false ? 'Sound off' : 'Sound on';
+    $('restBox').hidden = r.done;
+    renderRest(r.rest);
   }
+
+  /* ---------------------------------------------------------------
+     THE REST TIMER
+
+     Kept as the moment it ends, not a count that ticks down: iOS stops
+     timers when the phone locks, and a clock that slept through the
+     rest would come back wrong. In sessionStorage so a reload between
+     sets does not lose it.
+     --------------------------------------------------------------- */
+
+  var rest = null, audio = null, wake = null;
+  try { rest = JSON.parse(sessionStorage.getItem('tl.rest') || 'null'); } catch (e) {}
+
+  function keepRest() {
+    try {
+      if (rest) sessionStorage.setItem('tl.rest', JSON.stringify(rest));
+      else sessionStorage.removeItem('tl.rest');
+    } catch (e) {}
+  }
+  function startRest(sec) {
+    rest = sec > 0 ? { until: Date.now() + sec * 1000, rang: false } : null;
+    keepRest();
+  }
+  function clearRest() { rest = null; keepRest(); }
+
+  function mmss(sec) {
+    var s = Math.max(0, Math.round(sec));
+    var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s % 60 < 10 ? '0' : '') + s % 60;
+  }
+
+  function renderRest(planned) {
+    if (planned !== undefined) $('restBox').dataset.planned = planned || 0;
+    var next = Number($('restBox').dataset.planned) || 0;
+    var left = rest ? (rest.until - Date.now()) / 1000 : 0;
+    $('restBox').classList.toggle('on', !!rest && left > 0);
+    $('restBox').classList.toggle('over', !!rest && left <= 0);
+    $('restBtns').hidden = !rest;
+    $('restMore').hidden = $('restLess').hidden = left <= 0;
+    $('restSkip').textContent = left > 0 ? 'Skip' : 'Clear';
+    $('restLabel').textContent = !rest ? (next ? 'Rest after this set' : 'No rest set')
+      : left > 0 ? 'Rest' : 'Rest over. Next set.';
+    $('restClock').textContent = !rest ? (next ? mmss(next) : '') : left > 0 ? mmss(Math.ceil(left)) : '';
+  }
+
+  /* iOS only lets a page make sound from inside a tap, so the Done tap
+     opens the audio and the timer uses it later. */
+  function openAudio() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!audio && AC) audio = new AC();
+      if (audio && audio.state !== 'running') audio.resume();
+    } catch (e) { audio = null; }
+  }
+
+  function ring() {
+    if (navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch (e) {} }
+    if (Store.settings().restSound === false || !audio) return;
+    try {
+      [0, 0.25, 0.5].forEach(function (at) {
+        var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.4, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+        o.connect(g); g.connect(audio.destination);
+        o.start(t); o.stop(t + 0.2);
+      });
+    } catch (e) {}
+  }
+
+  /* The screen stays on during a workout, where the phone allows it. A
+     locked phone cannot ring. */
+  function holdWake() {
+    var want = !$('liveCard').hidden && $('panel-train').classList.contains('active') &&
+      trainView === 'today' && document.visibilityState === 'visible';
+    if (!want) { if (wake) { wake.release().catch(function () {}); wake = null; } return; }
+    if (wake || holdWake.asking || !navigator.wakeLock) return;
+    holdWake.asking = true;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wake = l;
+      l.addEventListener('release', function () { if (wake === l) wake = null; });
+    }).catch(function () { holdWake.refused = Date.now(); }).then(function () {
+      /* A refusal (low power mode) is asked again in a minute, not
+         every second. */
+      setTimeout(function () { holdWake.asking = false; }, holdWake.refused ? 60000 : 0);
+    });
+  }
+
+  function tickLive() {
+    var w = liveWorkout();
+    if (!w) return;
+    var sec = (Date.now() - Date.parse(w.createdAt)) / 1000;
+    $('liveClock').textContent = sec < 4 * 3600 ? mmss(sec) : '';
+  }
+
+  setInterval(function () {
+    if (document.visibilityState !== 'visible') return;
+    if (!$('liveCard').hidden) { tickLive(); renderRest(); }
+    if (rest && !rest.rang && Date.now() >= rest.until) {
+      rest.rang = true; keepRest();
+      /* Coming back long after it ended, there is nothing to announce. */
+      if (Date.now() - rest.until < 5000) ring();
+    }
+    holdWake();
+  }, 500);
 
   /* ---------------------------------------------------------------
      WORKOUT TEMPLATES
@@ -1532,6 +1933,7 @@
       ? 'Programs from the catalog' : 'Workouts from the catalog';
 
     var mine = Store.plans(planKind);
+    var active = planKind === 'program' ? trainState().program : null, current = active && active.id;
     $('planList').innerHTML = mine.length ? mine.map(function (p) {
       var sub = planKind === 'program'
         ? (p.schedule || []).length + ' days'
@@ -1541,7 +1943,8 @@
         '</button>' +
         (planKind === 'workout'
           ? '<button class="btn ghost grow-0" data-plan-start="' + esc(p.id) + '">Start</button>'
-          : '') + '</li>';
+          : p.id === current ? '<span class="pill ok">Current</span>'
+          : '<button class="btn ghost grow-0" data-plan-use="' + esc(p.id) + '">Use</button>') + '</li>';
     }).join('') : '<li><span class="empty" style="flex:1">' +
       (planKind === 'program'
         ? 'No programs yet. A program schedules your workouts across a week.'
@@ -2471,6 +2874,7 @@
       p.classList.toggle('active', p.id === 'panel-' + name);
     });
     closeMenu();
+    if (name === 'train') ensureGym();
     window.scrollTo(0, 0);
   }
 
@@ -2725,20 +3129,28 @@
     Array.prototype.forEach.call($('trainSeg').children, function (x) {
       x.setAttribute('aria-pressed', String(x === b));
     });
-    if (trainView !== 'today') ensureGym();
+    ensureGym();
     render();
     window.scrollTo(0, 0);
   });
 
   /* ---- custom workouts and programs ---- */
 
+  /* Eight to twelve is a rep range. Eight seconds is not a plank, and
+     nobody has three metres left in reserve. */
+  var DEFAULT_TARGET = {
+    reps:    { sets: 3, min: 8,  max: 12, rest: 90, rir: 3 },
+    seconds: { sets: 3, min: 20, max: 40, rest: 60, rir: null },
+    meters:  { sets: 3, min: 20, max: 40, rest: 90, rir: null },
+    minutes: { sets: 1, min: 10, max: 20, rest: 0,  rir: null }
+  };
+
   function defaultItemFor(ex) {
-    return {
-      ex: ex.id, name: ex.name, sets: 3,
-      min: 8, max: 12, unit: ex.tracking_mode || 'reps',
-      scope: ex.laterality === 'unilateral' ? 'per_side' : 'total',
-      rest: 90, rir: 3
-    };
+    var unit = ex.tracking_mode || 'reps';
+    return Object.assign({
+      ex: ex.id, name: ex.name, unit: unit,
+      scope: ex.laterality === 'unilateral' ? 'per_side' : 'total'
+    }, DEFAULT_TARGET[unit] || DEFAULT_TARGET.reps);
   }
 
   function openPlan(rec) {
@@ -2782,7 +3194,10 @@
       var w = Store.plan(st.dataset.planStart);
       if (!w || !(w.items || []).length) return;
       startPlan(w.name, w.id, w.items);
+      return;
     }
+    var use = ev.target.closest('[data-plan-use]');
+    if (use) { Store.setSetting('activeProgramId', use.dataset.planUse); render(); }
   });
 
   /* Copying a catalog session. The copy is yours from that moment: it
@@ -2797,52 +3212,37 @@
     if (!se) return;
     var rec = Store.savePlan({
       kind: 'workout', name: se.name + ' (copy)', sourceId: se.id,
-      items: se.items.map(function (it) {
-        return {
-          ex: it.exercise_id, name: Gym.name(it.exercise_id), sets: it.sets,
-          min: it.target.min, max: it.target.max, unit: it.target.unit,
-          scope: it.target_scope, rest: it.rest_seconds, rir: it.rir_target
-        };
-      })
+      items: catalogItems(se)
     });
     openPlan(rec);
   });
 
-  $('programList').addEventListener('click', function (ev) {
-    var c = ev.target.closest('[data-copy-prog]');
-    if (!c || !Gym.ready()) return;
-    var pg = Gym.programs().filter(function (x) { return x.id === c.dataset.copyProg; })[0];
-    if (!pg) return;
-    /* A catalog program schedules catalog sessions. Copying it has to
-       copy those too, or the new program points at things the plan
-       editor cannot show or edit. */
+  /* A catalog program schedules catalog sessions. Copying it has to
+     copy those too, or the new program points at things the plan
+     editor cannot show or edit. */
+  function copyProgram(pg, name) {
     var made = {};
     var schedule = pg.schedule.map(function (d) {
       if (!made[d.session_id]) {
         var se = Gym.sessions().filter(function (x) { return x.id === d.session_id; })[0];
         if (!se) return null;
         made[d.session_id] = Store.savePlan({
-          kind: 'workout', name: se.name, sourceId: se.id,
-          items: se.items.map(function (it) {
-            return {
-              ex: it.exercise_id, name: Gym.name(it.exercise_id), sets: it.sets,
-              min: it.target.min, max: it.target.max, unit: it.target.unit,
-              scope: it.target_scope, rest: it.rest_seconds, rir: it.rir_target
-            };
-          })
+          kind: 'workout', name: se.name, sourceId: se.id, items: catalogItems(se)
         }).id;
       }
       return { day: d.day, planId: made[d.session_id] };
     }).filter(Boolean);
-    var rec = Store.savePlan({
-      kind: 'program', name: pg.name + ' (copy)', sourceId: pg.id,
-      schedule: schedule, notes: pg.notes || ''
+    return Store.savePlan({
+      kind: 'program', name: name, sourceId: pg.id, schedule: schedule, notes: pg.notes || ''
     });
-    planKind = 'program';
-    Array.prototype.forEach.call($('planSeg').children, function (x) {
-      x.setAttribute('aria-pressed', String(x.dataset.plan === 'program'));
-    });
-    openPlan(rec);
+  }
+
+  $('programList').addEventListener('click', function (ev) {
+    var c = ev.target.closest('[data-copy-prog]');
+    if (!c || !Gym.ready()) return;
+    var pg = Gym.programs().filter(function (x) { return x.id === c.dataset.copyProg; })[0];
+    if (!pg) return;
+    openPlan(copyProgram(pg, pg.name + ' (copy)'));
   });
 
   /* editor: exercises */
@@ -2964,19 +3364,43 @@
 
   /* ---- starting and running a session ---- */
 
+  function showTrainView(name) {
+    trainView = name;
+    Array.prototype.forEach.call($('trainSeg').children, function (x) {
+      x.setAttribute('aria-pressed', String(x.dataset.train === name));
+    });
+  }
+
+  /* A catalog session's exercises, in the shape a plan stores them. */
+  function catalogItems(se) {
+    return se.items.map(function (it) {
+      return {
+        ex: it.exercise_id, name: Gym.name(it.exercise_id), sets: it.sets,
+        min: it.target.min, max: it.target.max, unit: it.target.unit,
+        scope: it.target_scope, rest: it.rest_seconds, rir: it.rir_target
+      };
+    });
+  }
+
   function startPlan(name, templateId, items) {
-    var existing = Store.openSession(day);
-    if (existing && !confirm('There is already a workout in progress for this day. Start ' +
-        name + ' instead? The one in progress keeps whatever you logged.')) return;
-    if (existing) Store.finishSession(existing.id, existing.minutes || null);
+    var existing = liveWorkout();
+    if (existing) {
+      var logged = countDone(existing).done;
+      if (logged && !confirm('There is already a workout in progress. Start ' + name +
+          ' instead? The one in progress is saved with what you logged.')) return;
+      /* Nothing logged means nothing to keep. */
+      if (logged) Store.finishSession(existing.id, existing.minutes || suggestedMinutes(existing));
+      else Store.removeWorkout(existing.id);
+    }
+    resetLive();
+    /* Mixed sessions are logged as moderate lifting for the calorie
+       estimate. Minutes are what that estimate actually turns on. */
     Store.startSession(day, {
       name: name, templateId: templateId, intensity: 'lift_moderate', items: items
     });
-    trainView = 'today';
-    Array.prototype.forEach.call($('trainSeg').children, function (x) {
-      x.setAttribute('aria-pressed', String(x.dataset.train === 'today'));
-    });
+    openAudio();
     editing_plan = null;
+    showTrainView('today');
     render();
     window.scrollTo(0, 0);
   }
@@ -2985,112 +3409,318 @@
     var b = ev.target.closest('[data-start]');
     if (!b || !Gym.ready()) return;
     var se = Gym.sessions().filter(function (x) { return x.id === b.dataset.start; })[0];
-    if (!se) return;
+    if (se) startPlan(se.name, se.id, catalogItems(se));
+  });
 
-    var existing = Store.openSession(day);
-    if (existing && !confirm('There is already a workout in progress for this day. Start ' +
-        se.name + ' instead? The one in progress keeps whatever you logged.')) return;
-    if (existing) Store.finishSession(existing.id, existing.minutes || null);
+  $('nextBody').addEventListener('click', function (ev) {
+    var pick = ev.target.closest('[data-pick]');
+    if (pick && Gym.ready()) {
+      var pg = Gym.programs().filter(function (x) { return x.id === pick.dataset.pick; })[0];
+      if (!pg) return;
+      Store.setSetting('activeProgramId', copyProgram(pg, pg.name).id);
+      render();
+      return;
+    }
+    var b = ev.target.closest('[data-next]');
+    if (!b) return;
+    if (b.dataset.next === 'today') { day = WL.todayKey(); render(); return; }
+    var n = trainState().next;
+    if (!n) return;
+    startPlan(n.plan.name, n.plan.id, b.dataset.next === 'short' ? n.plan.items.slice(0, 3) : n.plan.items);
+  });
 
-    Store.startSession(day, {
-      name: se.name,
-      templateId: se.id,
-      /* Sessions of mixed content are logged as moderate lifting for
-         the calorie estimate. Minutes, asked for at the end, are what
-         that estimate actually turns on. */
-      intensity: 'lift_moderate',
-      items: se.items.map(function (it) {
-        return {
-          ex: it.exercise_id,
-          name: Gym.name(it.exercise_id),
-          sets: it.sets,
-          min: it.target.min, max: it.target.max, unit: it.target.unit,
-          scope: it.target_scope, rest: it.rest_seconds, rir: it.rir_target
-        };
-      })
+  function changeGoal(by) {
+    var T = trainState();
+    Store.setSetting('trainGoals', Train.setGoal(Store.settings().trainGoals,
+      Train.weekStart(T.today), T.week.goal + by, T.perWeek));
+    render();
+  }
+  $('goalDown').addEventListener('click', function () { changeGoal(-1); });
+  $('goalUp').addEventListener('click', function () { changeGoal(1); });
+
+  $('nudgeGo').addEventListener('click', function () { showTrainView('today'); goTab('train'); render(); });
+
+  $('staleFinish').addEventListener('click', function () {
+    var w = staleWorkout(trainState());
+    if (!w) return;
+    Store.finishSession(w.id, w.minutes || suggestedMinutes(w));
+    render();
+  });
+  $('staleDrop').addEventListener('click', function () {
+    var w = staleWorkout(trainState());
+    if (!w || !confirm('Discard this workout and everything logged in it?')) return;
+    Store.removeWorkout(w.id);
+    render();
+  });
+
+  /* ---- the boxes ---- */
+
+  function parsed(input) { var v = parseFloat(input.value); return isFinite(v) && v >= 0 ? v : null; }
+
+  [['lfLoad', 'load'], ['lfReps', 'reps']].forEach(function (p) {
+    $(p[0]).addEventListener('input', function () {
+      if (!draft) return;
+      draft[p[1]] = parsed($(p[0]));
+      draft.touched = true;
     });
-    trainView = 'today';
-    Array.prototype.forEach.call($('trainSeg').children, function (x) {
-      x.setAttribute('aria-pressed', String(x.dataset.train === 'today'));
+    /* A tap selects what is there, so typing replaces it. */
+    $(p[0]).addEventListener('focus', function () { this.select(); });
+    $(p[0]).addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); this.blur(); }
     });
+  });
+
+  function bump(field, dir) {
+    var w = liveWorkout();
+    if (!w || !draft) return;
+    var r = (w.sets || [])[currentLive(w)];
+    if (!r) return;
+    if (field === 'load') draft.load = Train.stepLoad(rowLoads(r), draft.load, dir);
+    else draft.reps = Math.max(0, (draft.reps || 0) + dir * Train.repStep(r.unit));
+    draft.touched = true;
+    $('lfLoad').value = draft.load === null ? '' : draft.load;
+    $('lfReps').value = draft.reps === null ? '' : draft.reps;
+    $('lfHint').textContent = '';
+  }
+  $('lfLoadDown').addEventListener('click', function () { bump('load', -1); });
+  $('lfLoadUp').addEventListener('click', function () { bump('load', 1); });
+  $('lfRepsDown').addEventListener('click', function () { bump('reps', -1); });
+  $('lfRepsUp').addEventListener('click', function () { bump('reps', 1); });
+
+  $('lfRir').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-rir]');
+    if (!b || !draft) return;
+    draft.rir = Number(b.dataset.rir);
+    draft.touched = true;
+    render();
+  });
+
+  /* ---- done ---- */
+
+  var lastDone = 0;
+
+  $('lfDone').addEventListener('click', function () {
+    var w = liveWorkout();
+    if (!w || !draft) return;
+    /* A second tap from the same press would log the next set too. */
+    if (Date.now() - lastDone < 600) return;
+    var i = currentLive(w), r = (w.sets || [])[i];
+    if (!r) return;
+    var editing = r.done;
+    if (!$('lfLoadRow').hidden && draft.load === null && rowLoads(r).length) {
+      $('lfHint').textContent = 'Set the weight first. Use 0 for no added weight.';
+      return;
+    }
+    if (draft.reps === null) {
+      $('lfHint').textContent = 'How many did you get?';
+      return;
+    }
+    lastDone = Date.now();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    openAudio();
+    Store.logSet(w.id, i, {
+      load: $('lfLoadRow').hidden ? null : draft.load, reps: draft.reps,
+      rir: $('lfRirRow').hidden ? null : draft.rir, done: true
+    });
+    var best = Train.record(Store.workouts(), w, w.sets[i]);
+    $('lfWin').textContent = best ? 'New best: ' + setText(w.sets[i]) + (best.type === 'weight' ? ' lb, your heaviest' : ', your most') : '';
+    $('lfHint').textContent = '';
+    draft = null;
+    liveFocus = i;
+    if (editing) liveEdit = -1;
+    else {
+      liveHow = false;
+      if (Train.currentRow(w.sets, i) >= 0) startRest(r.rest || 0);
+      else { clearRest(); $('liveMinutes').value = ''; }
+    }
+    render();
+    /* The next set belongs where this one was. */
+    if (!editing && $('liveCard').getBoundingClientRect().top < 0) window.scrollTo(0, 0);
+  });
+
+  $('lfSets').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-chip]');
+    var w = liveWorkout();
+    if (!b || !w) return;
+    var k = Number(b.dataset.chip);
+    liveEdit = w.sets[k] && w.sets[k].done ? k : -1;
+    liveFocus = k; draft = null;
+    render();
+  });
+  $('lfCancel').addEventListener('click', function () { liveEdit = -1; draft = null; render(); });
+  $('lfUndo').addEventListener('click', function () {
+    var w = liveWorkout();
+    if (!w || liveEdit < 0) return;
+    Store.logSet(w.id, liveEdit, { load: null, reps: null, rir: null, done: false });
+    liveFocus = liveEdit; liveEdit = -1; draft = null;
+    $('lfWin').textContent = '';
+    clearRest();
+    render();
+  });
+
+  $('liveList').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-jump]');
+    var w = liveWorkout();
+    if (!b || !w) return;
+    var k = Number(b.dataset.jump), done = true;
+    Train.groups(w.sets).forEach(function (g) {
+      if (g.rows.indexOf(k) >= 0) done = g.done === g.rows.length;
+    });
+    liveFocus = k; liveEdit = done ? k : -1; liveEnding = liveHow = false; draft = null;
     render();
     window.scrollTo(0, 0);
   });
 
-  /* Logging a set. A prompt rather than an inline form on purpose:
-     three numbers, one hand, phone propped against a dumbbell. An
-     inline editor here means scrolling to find the row you are on. */
-  $('liveSets').addEventListener('click', function (ev) {
-    var b = ev.target.closest('[data-logset]');
-    if (!b) return;
-    var w = Store.openSession(day);
+  $('lfHow').addEventListener('click', function () { liveHow = !liveHow; render(); });
+
+  $('lfAddSet').addEventListener('click', function () {
+    var w = liveWorkout();
     if (!w) return;
-    var i = Number(b.dataset.logset);
-    var row = (w.sets || [])[i];
-    if (!row) return;
-
-    var ex = Gym.ready() ? Gym.byId(row.ex) : null;
-    var hist = Store.exerciseHistory(row.ex, 1)[0];
-    var adv = adviceFor(row.ex, { min: row.targetMin, max: row.targetMax, rir: row.rirTarget });
-    /* Already-entered value first, then what the model recommends, then
-       simply what was done last time. The recommendation is a default,
-       never a lock: it arrives pre-filled and fully overwritable,
-       because the person under the bar knows things the model does not. */
-    var suggested = row.load !== null ? row.load
-      : (adv && adv.load ? adv.load : (hist ? hist.load : null));
-
-    var loadStr = prompt(row.name + ' \u2014 set ' + row.idx + '\nLoad in lb' +
-      (ex && Gym.loadNote(ex) ? '\n(' + Gym.loadNote(ex) + ')' : '') +
-      (hist ? '\nLast time: ' + (hist.load || 0) + ' \u00d7 ' + hist.reps +
-        (hist.rir !== null && hist.rir !== undefined ? ' @ ' + hist.rir + ' RIR' : '') : '') +
-      '\nLeave blank for bodyweight.',
-      suggested === null ? '' : String(suggested));
-    if (loadStr === null) return;
-
-    var target = row.targetMin === row.targetMax ? String(row.targetMin)
-      : row.targetMin + '-' + row.targetMax;
-    var repsStr = prompt(row.name + ' \u2014 set ' + row.idx + '\n' +
-      (row.unit === 'reps' ? 'Reps' : row.unit.charAt(0).toUpperCase() + row.unit.slice(1)) +
-      ' (target ' + target + (row.scope === 'per_side' ? ' each side' : '') + ')',
-      row.reps === null ? '' : String(row.reps));
-    if (repsStr === null) return;
-
-    var rirStr = null;
-    if (row.rirTarget !== null && row.rirTarget !== undefined) {
-      rirStr = prompt(row.name + ' \u2014 set ' + row.idx +
-        '\nReps in reserve \u2014 how many more could you have done?' +
-        '\nTarget was ' + row.rirTarget + '. This is an estimate, not a score.',
-        row.rir === null ? String(row.rirTarget) : String(row.rir));
-      if (rirStr === null) return;
-    }
-
-    function n(v) { var x = parseFloat(v); return isFinite(x) ? x : null; }
-    Store.logSet(w.id, i, { load: n(loadStr), reps: n(repsStr), rir: n(rirStr), done: true });
+    var i = currentLive(w), g = Train.groups(w.sets).filter(function (x) { return x.rows.indexOf(i) >= 0; })[0];
+    if (!g) return;
+    var at = g.rows[g.rows.length - 1], src = w.sets[at], rows = w.sets.slice();
+    rows.splice(at + 1, 0, Object.assign({}, src, {
+      idx: src.idx + 1, load: null, reps: null, rir: null, done: false, at: undefined
+    }));
+    Store.updateWorkout(w.id, { sets: rows });
     render();
+  });
+
+  $('lfSkip').addEventListener('click', function () {
+    var w = liveWorkout();
+    if (!w) return;
+    var before = w.sets, i = currentLive(w);
+    var g = Train.groups(before).filter(function (x) { return x.rows.indexOf(i) >= 0; })[0];
+    if (!g) return;
+    var rows = before.filter(function (r, k) { return r.done || g.rows.indexOf(k) < 0; });
+    if (!rows.length) { $('abandonSession').click(); return; }
+    Store.updateWorkout(w.id, { sets: rows });
+    liveFocus = -1; draft = null; liveHow = false;
+    clearRest();
+    render();
+    showToast('Skipped ' + g.name + '.', function () {
+      /* Only if nothing has been logged on top of it since. */
+      var cur = liveWorkout();
+      if (!cur || cur.id !== w.id || cur.sets !== rows) return;
+      Store.updateWorkout(w.id, { sets: before });
+      liveFocus = g.rows[0]; draft = null;
+      render();
+    });
+  });
+
+  /* ---- rest buttons ---- */
+  function nudgeRest(sec) {
+    if (!rest) return;
+    rest.until += sec * 1000;
+    rest.rang = false;
+    keepRest(); renderRest();
+  }
+  $('restMore').addEventListener('click', function () { nudgeRest(15); });
+  $('restLess').addEventListener('click', function () { nudgeRest(-15); });
+  $('restSkip').addEventListener('click', function () { clearRest(); renderRest(); });
+  $('restSound').addEventListener('click', function () {
+    var on = Store.settings().restSound === false;
+    Store.setSetting('restSound', on);
+    openAudio();
+    render();
+    if (on) ring();
+  });
+
+  /* ---- swapping ---- */
+  var swapRow = -1;
+
+  function planOf(w) { return w.templateId ? Store.plan(w.templateId) : null; }
+
+  $('lfSwap').addEventListener('click', function () {
+    var w = liveWorkout();
+    if (!w || !Gym.ready()) return;
+    swapRow = currentLive(w);
+    var r = w.sets[swapRow], ex = Gym.byId(r.ex), used = {}, seen = {};
+    if (!ex) return;
+    w.sets.forEach(function (x) { used[x.ex] = 1; });
+    function row(e, sub) {
+      if (used[e.id] || seen[e.id]) return '';
+      seen[e.id] = 1;
+      var eq = (e.equipment || []).map(function (q) { return q.replace(/_/g, ' '); }).join(', ') || 'bodyweight';
+      return '<li><button class="rowedit" data-swap="' + esc(e.id) + '"><span class="name"><b>' + esc(e.name) +
+        '</b><small>' + esc(sub + '  \u00b7  ' + eq) + '</small></span><span class="kcal">Swap</span></button></li>';
+    }
+    var subs = Gym.substitutes(r.ex).filter(function (s) { return s.available; });
+    var html = subs.filter(function (s) { return s.samePattern; })
+      .map(function (s) { return row(s.exercise, 'Same movement'); }).join('');
+    html += Gym.exercises().filter(function (e) {
+      return e.body_part === ex.body_part && e.movement_pattern === ex.movement_pattern && Gym.available(e);
+    }).map(function (e) { return row(e, 'Same movement'); }).join('');
+    html += subs.map(function (s) { return row(s.exercise, 'Covers part of it'); }).join('');
+    html += Gym.exercises().filter(function (e) { return e.body_part === ex.body_part && Gym.available(e); })
+      .slice(0, 8).map(function (e) { return row(e, 'Same area'); }).join('');
+    $('swapTitle').textContent = 'Swap ' + r.name;
+    $('swapList').innerHTML = html || '<li><span class="empty" style="flex:1">Nothing in your gym covers this ' +
+      'one. Skip it, or add another from Exercises.</span></li>';
+    $('swapKeep').checked = false;
+    $('swapKeepRow').hidden = !planOf(w);
+    $('swapSheet').hidden = false;
+  });
+
+  function closeSwap() { $('swapSheet').hidden = true; }
+  $('swapClose').addEventListener('click', closeSwap);
+  $('swapSheet').addEventListener('click', function (ev) {
+    if (ev.target === $('swapSheet')) { closeSwap(); return; }
+    var b = ev.target.closest('[data-swap]'), w = liveWorkout();
+    if (!b || !w) return;
+    var r = w.sets[swapRow], ex = Gym.byId(b.dataset.swap);
+    if (!r || !ex) { closeSwap(); return; }
+    var item = defaultItemFor(ex), old = r.ex;
+    /* Same kind of counting: the program's own target carries over. */
+    if (item.unit === r.unit) { item.min = r.targetMin; item.max = r.targetMax; item.rir = r.rirTarget; }
+    item.rest = r.rest || item.rest;
+    Store.updateWorkout(w.id, { sets: Train.swapExercise(w.sets, swapRow, item) });
+    var p = planOf(w);
+    if (p && $('swapKeep').checked) {
+      Store.savePlan({ id: p.id, name: p.name, items: (p.items || []).map(function (it) {
+        return it.ex === old ? Object.assign({}, item, { sets: it.sets }) : it;
+      }) });
+    }
+    liveFocus = swapRow; liveEdit = -1; draft = null; liveHow = false;
+    closeSwap();
+    render();
+  });
+
+  /* ---- finishing ---- */
+
+  $('liveFinishEarly').addEventListener('click', function () {
+    liveEnding = true; liveEdit = -1; $('liveMinutes').value = '';
+    render();
+    window.scrollTo(0, 0);
+  });
+  $('liveKeepGoing').addEventListener('click', function () { liveEnding = false; render(); });
+  $('liveAddEx').addEventListener('click', function () {
+    showTrainView('exercises');
+    ensureGym();
+    render();
+    window.scrollTo(0, 0);
   });
 
   $('finishSession').addEventListener('click', function () {
-    var w = Store.openSession(day);
+    var w = liveWorkout();
     if (!w) return;
-    var mins = num($('liveMinutes'));
-    if (mins === null || mins <= 0) {
-      $('liveHint').textContent = 'Minutes first \u2014 the calorie estimate has nothing to work ' +
-        'from without them, and a session logged as zero minutes is worth zero calories.';
-      $('liveMinutes').focus();
+    if (!countDone(w).done) {
+      $('liveHint').textContent = 'Nothing is logged yet. Keep going, or discard it.';
       return;
     }
-    var c = countDone(w);
-    if (c.done < c.total && !confirm(c.done + ' of ' + c.total + ' sets logged. Finish anyway? ' +
-        'The unlogged sets are dropped from the record.')) return;
-    Store.finishSession(w.id, mins);
+    var mins = num($('liveMinutes'));
+    Store.finishSession(w.id, mins !== null && mins > 0 ? mins : suggestedMinutes(w));
+    resetLive();
     render();
+    window.scrollTo(0, 0);
   });
 
   $('abandonSession').addEventListener('click', function () {
-    var w = Store.openSession(day);
+    var w = liveWorkout();
     if (!w) return;
-    if (!confirm('Discard this workout and everything logged in it?')) return;
+    if (countDone(w).done && !confirm('Discard this workout and everything logged in it?')) return;
     Store.removeWorkout(w.id);
+    resetLive();
     render();
   });
 
@@ -3134,14 +3764,10 @@
     if (!exOpenId || !Gym.ready()) return;
     var e = Gym.byId(exOpenId);
     if (!e) return;
-    var w = Store.openSession(day);
-    var item = {
-      ex: e.id, name: e.name, sets: 3,
-      min: 8, max: 12, unit: e.tracking_mode || 'reps',
-      scope: e.laterality === 'unilateral' ? 'per_side' : 'total',
-      rest: 90, rir: 3
-    };
+    var w = liveWorkout();
+    var item = defaultItemFor(e);
     if (!w) {
+      resetLive();
       Store.startSession(day, { name: 'Workout', items: [item] });
     } else {
       /* Appending to the live session rather than starting a second
@@ -3157,6 +3783,7 @@
         });
       }
       Store.updateWorkout(w.id, { sets: rows });
+      liveEnding = false;
     }
     exOpenId = null;
     trainView = 'today';
@@ -3331,14 +3958,12 @@
     if (workoutKind === 'lifting') {
       w.activity = $('woIntensity').value;
       w.name = $('woName').value.trim() || 'Lifting';
-      var sets = WL.parseSets($('woSets').value);
-      if (sets.length) w.sets = sets;
     } else {
       w.activity = $('woActivity').value;
       w.name = '';
     }
     Store.addWorkout(day, w);
-    ['woMinutes', 'woKcal', 'woName', 'woSets'].forEach(function (id) { $(id).value = ''; });
+    ['woMinutes', 'woKcal', 'woName'].forEach(function (id) { $(id).value = ''; });
     render();
   });
 

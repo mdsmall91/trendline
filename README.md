@@ -423,10 +423,18 @@ credit would count it twice: a 1 lb/week goal with 300 net calories of daily
 exercise settles at 0.7. Until then, half of what you work off comes back
 (`WL.EXERCISE_CREDIT`), because MET tables and step counters run high.
 
-Lifting detail is typed one exercise per line — `Bench 3x8 185` — because a
-structured form with four inputs per exercise is six taps a set on a phone,
-which is how a training log stops getting filled in. Sets and reps are a
-record of what you did; they deliberately do not move the calorie number.
+**A set is one tap.** The Train tab shows one exercise at a time with the
+weight, reps and reps in reserve already filled in: the coach's weight and one
+rep better than last time, or whatever the set before it used. Done logs it,
+starts the rest timer and moves on. Swap, skip, add a set, or tap a logged set
+to correct it. Minutes come from the first tap to the last set, with any gap
+over fifteen minutes counted as fifteen.
+
+**What is next follows the program's order, not the calendar.** Miss a
+Thursday and Thursday's workout is next. The streak counts weeks that met
+your goal rather than days, because rest days are part of the program, and a
+changed goal never rewrites weeks already won. Records are only claimed
+against real history: the first time is a starting point.
 
 ---
 
@@ -470,6 +478,8 @@ js/plate.js             reads a photographed meal into an editable list.
                         Estimates, labelled as such, logged only on request
 js/scanner.js           camera barcode scanning, wrapping the vendored lib
 js/gym.js               exercise catalog: search, substitution, selectable loads
+js/train.js             what is next, the week, prefilled sets, records.
+                        Pure; see tests/train-tests.js
 js/chart.js             hand-rolled SVG. No charting library.
 js/ui.js                render-on-change
 styles/app.css          self-contained tokens, light + dark
@@ -491,7 +501,7 @@ supabase/functions/     the things a browser may not do:
 SETUP.md                Supabase walkthrough
 STEPS-SHORTCUT.md       Garmin steps into the log, by hand-built Shortcut
 HEALTH-EXPORT.md        the same thing, via Health Auto Export
-tests/                  879 assertions
+tests/                  944 assertions
 ```
 
 ## Tests
@@ -501,6 +511,7 @@ node tests/tests.js          # 121 — the engine, incl. training calories
 node tests/sync-tests.js     # 101 — merge logic, wire format, session safety
 node tests/food-tests.js     # 138 — food lookup normalizers, library, recency and USDA ranking
 node tests/gym-tests.js      #  42 — catalog search, substitution, real loads
+node tests/train-tests.js    #  65 — next workout, weekly streak, prefill, swaps, records
 node tests/progress-tests.js #  77 — e1RM, RIR, load selection, the rules
 node tests/recipe-tests.js   # 148 — reading a page or a label, declared and otherwise
 node tests/units-tests.js    #  63 — unit conversion, and what it refuses

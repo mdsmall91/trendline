@@ -142,6 +142,11 @@
     </div>
   </div>
 
+  <div class="card nudge" id="trainNudge" hidden>
+    <span><b id="nudgeTitle"></b><small id="nudgeSub"></small></span>
+    <button class="btn tap" id="nudgeGo">Go</button>
+  </div>
+
   <div class="card">
     <h2>Macros</h2>
     <div class="macros" id="macros"></div>
@@ -321,7 +326,7 @@
 
   <div id="trendTraining" hidden>
     <div class="card">
-      <h2>What training bought you</h2>
+      <h2>Training, last 30 days</h2>
       <div class="stats" id="trainTrendStats"></div>
       <div class="note plain" id="trainTrendNote"></div>
     </div>
@@ -346,22 +351,127 @@
   <!-- ---------------- TODAY ---------------- -->
   <div id="trainToday">
 
-    <div class="card" id="liveCard" hidden>
-      <div class="row" style="align-items:center;margin-bottom:var(--s-2)">
-        <h2 style="margin:0;flex:1" id="liveName">Workout</h2>
+    <!-- THE WORKOUT IN PROGRESS
+
+         One exercise at a time, and one tap per set when the set goes
+         to plan. Everything on it is already filled in. -->
+    <div class="card live" id="liveCard" hidden>
+      <div class="live-head">
+        <b id="liveName">Workout</b>
+        <span class="mono" id="liveClock"></span>
         <span class="pill ok" id="liveProgress">0 / 0</span>
       </div>
-      <div id="liveSets"></div>
-      <div class="row" style="margin-top:var(--s-4);flex-wrap:wrap">
-        <label class="field grow-0" style="margin:0;width:110px"><span>Minutes</span>
-          <input type="number" id="liveMinutes" inputmode="numeric" step="5" min="0" placeholder="45"></label>
-        <button class="btn primary" id="finishSession">Finish</button>
-        <button class="btn ghost grow-0" id="abandonSession">Discard</button>
+      <div class="bar" id="liveBar" style="margin-top:var(--s-2)"><i style="width:0%"></i></div>
+
+      <div class="win" id="lfWin" role="status"></div>
+
+      <div id="liveFocus">
+        <div class="live-ex">
+          <span class="hint" id="lfCount"></span>
+          <button class="btn ghost tap" id="lfHow" aria-expanded="false">How to</button>
+          <button class="btn ghost tap" id="lfSwap">Swap</button>
+        </div>
+        <h3 id="lfName"></h3>
+        <div class="lf-last" id="lfLast"></div>
+        <div class="lf-advice" id="lfAdvice"></div>
+        <div class="note plain" id="lfHowBody" hidden></div>
+        <div class="setchips" id="lfSets" role="group" aria-label="Sets"></div>
+
+        <div class="stepper" id="lfLoadRow">
+          <span id="lfLoadLabel">Weight (lb)</span>
+          <button class="btn" id="lfLoadDown" aria-label="Less weight">&minus;</button>
+          <input type="number" id="lfLoad" inputmode="decimal" min="0" step="any" aria-labelledby="lfLoadLabel">
+          <button class="btn" id="lfLoadUp" aria-label="More weight">+</button>
+        </div>
+        <div class="stepper">
+          <span id="lfRepsLabel">Reps</span>
+          <button class="btn" id="lfRepsDown" aria-label="Fewer">&minus;</button>
+          <input type="number" id="lfReps" inputmode="decimal" min="0" step="any" aria-labelledby="lfRepsLabel">
+          <button class="btn" id="lfRepsUp" aria-label="More">+</button>
+        </div>
+        <div class="tank" id="lfRirRow">
+          <span id="lfRirLabel">Reps left in the tank</span>
+          <div class="seg" id="lfRir" role="group" aria-labelledby="lfRirLabel">
+            <button data-rir="0">0</button><button data-rir="1">1</button><button data-rir="2">2</button>
+            <button data-rir="3">3</button><button data-rir="4">4</button><button data-rir="5">5+</button>
+          </div>
+        </div>
+
+        <button class="btn primary bigdone" id="lfDone">Done</button>
+        <div class="hint warnline" id="lfHint" role="status"></div>
+
+        <div class="rest" id="restBox">
+          <span id="restLabel">Rest</span>
+          <b class="mono" id="restClock" role="timer"></b>
+          <span class="rest-btns" id="restBtns">
+            <button class="btn tap" id="restLess" aria-label="15 seconds less">&minus;15</button>
+            <button class="btn tap" id="restMore" aria-label="15 seconds more">+15</button>
+            <button class="btn tap" id="restSkip">Skip</button>
+          </span>
+        </div>
+
+        <div class="live-tools">
+          <button class="btn ghost tap" id="lfUndo" hidden>Mark not done</button>
+          <button class="btn ghost tap" id="lfCancel" hidden>Back</button>
+          <button class="btn ghost tap" id="lfAddSet">Add a set</button>
+          <button class="btn ghost tap" id="lfSkip">Skip exercise</button>
+          <button class="btn ghost tap" id="restSound"></button>
+        </div>
       </div>
-      <div class="hint" id="liveHint"></div>
+
+      <div id="liveEnd" hidden>
+        <h3 id="liveEndTitle">All sets done</h3>
+        <div class="hint" id="liveHint"></div>
+        <label class="field" style="margin-top:var(--s-3)"><span>Minutes</span>
+          <input type="number" id="liveMinutes" inputmode="numeric" min="1"></label>
+        <button class="btn primary bigdone" id="finishSession">Finish workout</button>
+        <button class="btn ghost tap" id="liveKeepGoing">Keep going</button>
+      </div>
+
+      <details id="liveAll">
+        <summary>All exercises</summary>
+        <ul class="list" id="liveList"></ul>
+        <button class="btn tap" id="liveAddEx" style="margin-top:var(--s-3)">Add an exercise</button>
+      </details>
+      <div class="live-foot">
+        <button class="btn ghost tap" id="liveFinishEarly">Finish early</button>
+        <button class="btn ghost tap" id="abandonSession">Discard</button>
+      </div>
     </div>
 
-    <div class="card">
+    <div class="card" id="staleCard" hidden>
+      <h2>Still open</h2>
+      <div id="staleText"></div>
+      <div class="row" style="margin-top:var(--s-3)">
+        <button class="btn primary tap" id="staleFinish">Save it</button>
+        <button class="btn tap grow-0" id="staleDrop">Discard</button>
+      </div>
+    </div>
+
+    <div class="card" id="doneCard" hidden></div>
+
+    <div class="card" id="nextCard">
+      <h2 id="nextLabel">Next workout</h2>
+      <div id="nextBody"></div>
+    </div>
+
+    <div class="card" id="weekCard">
+      <div class="row" style="align-items:center;margin-bottom:var(--s-3)">
+        <h2 style="margin:0;flex:1">This week</h2>
+        <span class="pill ok grow-0" id="weekStreak"></span>
+      </div>
+      <div class="weekdots" id="weekDots"></div>
+      <div class="weekline" id="weekLine"></div>
+      <div class="hint" id="weekMore"></div>
+      <div class="goalrow">
+        <span>Weekly goal</span>
+        <button class="btn tap" id="goalDown" aria-label="Lower the goal">&minus;</button>
+        <b class="mono" id="goalVal"></b>
+        <button class="btn tap" id="goalUp" aria-label="Raise the goal">+</button>
+      </div>
+    </div>
+
+    <div class="card" id="stepsCard">
       <h2>Steps</h2>
       <div class="row">
         <label class="field" style="margin:0">
@@ -376,13 +486,13 @@
       <div class="hint" id="stepsPullNote"></div>
     </div>
 
-    <div class="card">
-      <h2>Logged today</h2>
+    <div class="card" id="loggedCard">
+      <h2 id="loggedTitle">Logged today</h2>
       <ul class="list" id="workoutLog"></ul>
     </div>
 
-    <div class="card">
-      <h2>Quick add</h2>
+    <details class="card" id="quickCard">
+      <summary>Log a walk, ride or other session</summary>
       <div class="seg" id="kindSeg" style="margin:0 0 var(--s-3)">
         <button data-kind="cardio" aria-pressed="true">Cardio</button>
         <button data-kind="lifting" aria-pressed="false">Lifting</button>
@@ -422,15 +532,9 @@
           <input type="number" id="woKcal" inputmode="numeric" placeholder="from your watch"></label>
       </div>
       <button class="btn primary" id="addWorkout">Add</button>
-      <div class="hint">For anything you did not run through the set logger. Leave calories blank
-        and they're worked out from the activity, the minutes and your weight.</div>
-    </div>
-
-    <div class="card">
-      <h2>What it buys you</h2>
-      <div class="stats" id="trainStats"></div>
-      <div class="note plain" id="trainNote"></div>
-    </div>
+      <div class="hint">Leave calories blank and they're worked out from the activity, the
+        minutes and your weight.</div>
+    </details>
 
   </div>
 
@@ -939,6 +1043,19 @@
   </div>
 </div>
 
+<!-- Swapping an exercise without leaving the workout. -->
+<div class="sheet" id="swapSheet" hidden>
+  <div class="sheet-in">
+    <div class="sheet-head">
+      <b id="swapTitle">Swap</b>
+      <button class="btn ghost grow-0 tap" id="swapClose" aria-label="Close">&times;</button>
+    </div>
+    <label class="swapkeep" id="swapKeepRow"><input type="checkbox" id="swapKeep">
+      Change it in my program too</label>
+    <div class="sheet-body"><ul class="list" id="swapList"></ul></div>
+  </div>
+</div>
+
 <!-- Confirmation without a dialog. What landed, and a few seconds to
      take it back. Undo over confirm: the log is the thing done most
      often here, and it is done while walking. -->
@@ -981,6 +1098,7 @@
 <script src="js/scanner.js"></script>
 <script src="js/gym.js"></script>
 <script src="js/progress.js"></script>
+<script src="js/train.js"></script>
 <script src="js/chart.js"></script>
 <script src="js/ui.js"></script>
 </body>

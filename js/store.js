@@ -508,6 +508,8 @@ var Store = (function () {
       .sort(function (a, b) { return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1; });
   }
 
+  function workouts() { return alive(load().workouts); }
+
   function addWorkout(date, w) {
     var s = load();
     var id = uid('w');
@@ -684,7 +686,11 @@ var Store = (function () {
     ['load', 'reps', 'rir'].forEach(function (k) {
       if (result[k] !== undefined) row[k] = result[k];
     });
+    var was = row.done;
     row.done = result.done !== undefined ? !!result.done : true;
+    /* When it was done, so the workout can work out its own length. */
+    if (row.done && !was) row.at = now();
+    if (!row.done) delete row.at;
     /* A whole new array so a merge from another device compares the
        session as one value rather than half-updating it. */
     w.sets = w.sets.slice();
@@ -1079,7 +1085,7 @@ var Store = (function () {
     settings: settings, sync: sync, deviceId: deviceId,
     foods: foods, habits: habits, day: day, peekDay: peekDay,
     entriesFor: entriesFor, engineEntries: engineEntries,
-    workoutsFor: workoutsFor, addWorkout: addWorkout, removeWorkout: removeWorkout,
+    workouts: workouts, workoutsFor: workoutsFor, addWorkout: addWorkout, removeWorkout: removeWorkout,
     setSteps: setSteps, stepsOn: stepsOn,
     rankLibrary: rankLibrary, searchLibrary: searchLibrary,
     rankRecent: rankRecent, recentFoods: recentFoods,
