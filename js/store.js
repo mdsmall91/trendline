@@ -360,7 +360,7 @@ var Store = (function () {
     Object.keys(s.days).forEach(function (k) {
       var d = s.days[k];
       if (d && !d.deletedAt && (typeof d.weight === 'number' || d.note ||
-        (d.habits && Object.keys(d.habits).length))) set[k] = 1;
+        (d.habits && Object.keys(d.habits).some(function (h) { return h !== LOGGED_KEY; })))) set[k] = 1;
     });
     alive(s.entries).forEach(function (e) { set[e.date] = 1; });
     alive(s.workouts).forEach(function (w) { set[w.date] = 1; });
@@ -407,6 +407,31 @@ var Store = (function () {
     else delete d.habits[habitId];
     touch(d);
     save();
+  }
+
+  /* Whether a day's food log is the whole story: true, false, or null
+     to let the app decide (see WL.dayStatuses).
+
+     Kept under a reserved key in the day's habits because that column
+     already syncs. A column of its own would make every day upload
+     fail until the database was migrated. Real habit ids start 'h'. */
+  var LOGGED_KEY = '_logged';
+
+  function setDayLogged(date, v) {
+    var d = day(date);
+    if (v === true || v === false) d.habits[LOGGED_KEY] = v;
+    else delete d.habits[LOGGED_KEY];
+    touch(d);
+    save();
+  }
+
+  function dayMarks() {
+    var days = load().days, out = {};
+    Object.keys(days).forEach(function (k) {
+      var d = days[k], v = d && !d.deletedAt && d.habits && d.habits[LOGGED_KEY];
+      if (v === true || v === false) out[k] = v;
+    });
+    return out;
   }
 
   function addEntry(date, line) {
@@ -1067,6 +1092,7 @@ var Store = (function () {
     weightPoints: weightPoints, intakeMap: intakeMap, macroMap: macroMap, loggedDates: loggedDates,
     setWeight: setWeight, setNote: setNote, setHabit: setHabit,
     setWater: setWater, waterOn: waterOn,
+    setDayLogged: setDayLogged, dayMarks: dayMarks,
     addEntry: addEntry, updateEntry: updateEntry, entry: entry, removeEntry: removeEntry,
     addFood: addFood, food: food, removeFood: removeFood, findFoodByName: findFoodByName,
     allTags: allTags, cleanTags: cleanTags,

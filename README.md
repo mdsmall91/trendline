@@ -167,10 +167,19 @@ fallback:
 
 - Days with no food logged are **absent, not zero**. "Ate nothing" and
   "logged nothing" must never be confused.
+- Only finished days count. The estimate stops at yesterday, so the target
+  holds still while you log. A past day under half of your usual intake is
+  treated as partly logged until you say that was everything.
 - Under 75% logging coverage it refuses to run and falls back to
   Mifflin-St Jeor.
 - A physiologically implausible result is clamped and flagged, because that
   means the inputs are wrong, not the metabolism.
+
+**2b. The deficit.** Under calories left: the day, the 7-day average against
+your goal, and what each of the food log and the scale says you are losing.
+The average needs four finished days out of seven. *Done logging today*
+closes a day so it counts straight away; past days close themselves. The
+mark is stored as `_logged` in the day's `habits`, which already syncs.
 
 **3. Calorie and macro logging against a personal library.** You log the
 ~150 things you actually eat; a new name asks for its macros once and joins
@@ -207,7 +216,7 @@ are the remainder after protein and calories are settled — they land where
 they land, and colouring a day red for exceeding a number the app itself
 derived would be inventing a failure.
 
-**3a-ii. What is working.** The slot under the calorie number holds one
+**3a-ii. What is working.** A card on the Trend tab holds one
 to three findings: of the things you do, which ones travel with the
 trend actually moving. Water goals met, days trained, protein hit,
 calories under target, a habit ticked, steps above your own middle, and
@@ -408,18 +417,11 @@ same minutes. An hour of lifting is ~600 gross calories for a 200lb man, but
 ~100 of those would have burned anyway and the TDEE estimate already counts
 them. Gross numbers are how exercise trackers hand people a second dinner.
 
-Half of what you work off comes back as food. The other half is deliberate
-margin: MET tables assume a textbook pace, step counters over-count, and
-neither knows you sat down for four minutes between sets. The ratio lives in
-one constant, `WL.EXERCISE_CREDIT`.
-
-The credit is **not** fed back into the adaptive TDEE. That estimate
-measures what your body actually did with the food it got, training
-included; adding an allowance into the measurement would make the
-measurement chase itself. The credit belongs to the day's budget, not to the
-metabolism — and it self-corrects anyway. Eat the credit, and if it was too
-generous the trend slows, the measured burn falls, and the target comes down
-on its own.
+**Exercise only earns food back while burn is a formula.** Once burn is
+measured from your own log it already includes your training, so adding a
+credit would count it twice: a 1 lb/week goal with 300 net calories of daily
+exercise settles at 0.7. Until then, half of what you work off comes back
+(`WL.EXERCISE_CREDIT`), because MET tables and step counters run high.
 
 Lifting detail is typed one exercise per line — `Bench 3x8 185` — because a
 structured form with four inputs per exercise is six taps a set on a phone,
@@ -489,13 +491,13 @@ supabase/functions/     the things a browser may not do:
 SETUP.md                Supabase walkthrough
 STEPS-SHORTCUT.md       Garmin steps into the log, by hand-built Shortcut
 HEALTH-EXPORT.md        the same thing, via Health Auto Export
-tests/                  864 assertions
+tests/                  879 assertions
 ```
 
 ## Tests
 
 ```
-node tests/tests.js          # 106 — the engine, incl. training calories
+node tests/tests.js          # 121 — the engine, incl. training calories
 node tests/sync-tests.js     # 101 — merge logic, wire format, session safety
 node tests/food-tests.js     # 138 — food lookup normalizers, library, recency and USDA ranking
 node tests/gym-tests.js      #  42 — catalog search, substitution, real loads

@@ -315,6 +315,42 @@
   check('lifting detail does not change the burn',
     WL.workoutKcal(withSets, lifter) === WL.workoutKcal(without, lifter));
 
+  /* ---------- which days count ---------- */
+  var T = '2026-09-20', food = {}, di;
+  for (di = 1; di <= 14; di++) food[WL.addDays(T, -di)] = 2000;
+  food[T] = 60;
+  food[WL.addDays(T, -3)] = 400;
+  var st1 = WL.dayStatuses(food, {}, T);
+  check('today is open until marked', st1[T] === 'open');
+  check('a normal past day counts unmarked', st1[WL.addDays(T, -1)] === 'counted');
+  check('a day under half of usual is held back', st1[WL.addDays(T, -3)] === 'low');
+  var marks = {}; marks[T] = true; marks[WL.addDays(T, -3)] = true; marks[WL.addDays(T, -1)] = false;
+  var st2 = WL.dayStatuses(food, marks, T);
+  check('marking today counts it', st2[T] === 'counted');
+  check('a mark beats the low guess', st2[WL.addDays(T, -3)] === 'counted');
+  check('a day marked incomplete is not counted', st2[WL.addDays(T, -1)] === 'partial');
+  var few = {}; few[WL.addDays(T, -1)] = 300; few[WL.addDays(T, -2)] = 2000;
+  check('no low guess without a week of history',
+    WL.dayStatuses(few, {}, T)[WL.addDays(T, -1)] === 'counted');
+  check('counted intake drops the rest', WL.countedIntake(food, st1)[T] === undefined &&
+    Object.keys(WL.countedIntake(food, st1)).length === 13);
+
+  /* ---------- deficit ---------- */
+  var wk = {}; for (di = 0; di < 4; di++) wk[WL.addDays(T, -di)] = 2000;
+  var avg = WL.averageDeficit({ end: T, intake: wk, burn: 2500 });
+  near('average deficit skips unlogged days', avg.average, 500, 0.001);
+  near('500 a day is a pound a week', avg.lbPerWk, 1, 0.001);
+  delete wk[T];
+  check('three days is not an average', WL.averageDeficit({ end: T, intake: wk, burn: 2500 }).average === null);
+  check('eating over burn is negative',
+    WL.averageDeficit({ end: WL.addDays(T, -1), intake: food, burn: 1500 }).average < 0);
+
+  /* ---------- training is not counted twice ---------- */
+  var ran = [{ kind: 'cardio', activity: 'run', minutes: 40 }];
+  check('formula burn gives credit', WL.dayTraining(ran, lifter, false).credit > 0);
+  check('measured burn gives none', WL.dayTraining(ran, lifter, true).credit === 0);
+  check('the burn itself is still recorded', WL.dayTraining(ran, lifter, true).gross > 0);
+
   var summary = { passes: passes, failures: failures.length, detail: failures };
   root.__results = summary;
   if (typeof document !== 'undefined') {

@@ -76,33 +76,14 @@
               aria-controls="targetBasis">target<b id="target">—</b></button>
     </div>
     <div class="hint" id="targetBasis" hidden></div>
-  </div>
 
-  <!-- WHAT IS WORKING
-
-       The slot under the calorie number, which used to hold a strip of
-       four foods. One to three findings instead: of the things this
-       person does, which ones travel with the trend actually moving.
-
-       The app decides what is true. It compares the days a behaviour
-       happened against the days it did not, refuses every comparison
-       without enough days across enough separate weeks, and throws out
-       every difference too small to tell from noise. Only what
-       survives goes anywhere near the model, and the model only writes
-       it into a sentence — it is never asked to find anything, because
-       a model asked to find insights in health data will always find
-       some.
-
-       Which is why the card works with no account and no signal: the
-       findings are computed on the device and read perfectly well in
-       the app's own words. The prose is the decoration. -->
-  <div class="card" id="insightCard">
-    <div class="row" style="align-items:center;margin-bottom:var(--s-3)">
-      <h2 style="margin:0;flex:1">What is working</h2>
-      <button class="btn ghost grow-0 tap" id="insightRefresh" title="Look again">&#8635;</button>
+    <!-- The deficit. The day is in progress; the week is what to act on. -->
+    <div class="deficit" id="deficitBox" hidden>
+      <div class="drow"><span id="deficitDayLabel">Today</span><b id="deficitDay">—</b></div>
+      <div class="drow main"><span>7-day average</span><b id="deficitWeek">—</b></div>
+      <div class="drow"><span>Goal per day</span><b id="deficitGoal">—</b></div>
+      <div class="hint" id="deficitPace"></div>
     </div>
-    <div id="insightBody"></div>
-    <div class="hint" id="insightNote"></div>
   </div>
 
   <div class="card">
@@ -155,6 +136,10 @@
     </div>
 
     <ul class="list" id="foodLog" style="margin-top:var(--s-4)"></ul>
+    <div class="daystate" id="dayState" hidden>
+      <span class="hint" id="dayStateText"></span>
+      <button class="btn tap" id="dayStateBtn">Done logging today</button>
+    </div>
   </div>
 
   <div class="card">
@@ -263,6 +248,32 @@
     <h2>Where you are</h2>
     <div class="stats" id="trendStats"></div>
     <div id="trendNotes"></div>
+  </div>
+
+  <!-- WHAT IS WORKING
+
+       One to three findings: of the things this
+       person does, which ones travel with the trend actually moving.
+
+       The app decides what is true. It compares the days a behaviour
+       happened against the days it did not, refuses every comparison
+       without enough days across enough separate weeks, and throws out
+       every difference too small to tell from noise. Only what
+       survives goes anywhere near the model, and the model only writes
+       it into a sentence — it is never asked to find anything, because
+       a model asked to find insights in health data will always find
+       some.
+
+       Which is why the card works with no account and no signal: the
+       findings are computed on the device and read perfectly well in
+       the app's own words. The prose is the decoration. -->
+  <div class="card" id="insightCard">
+    <div class="row" style="align-items:center;margin-bottom:var(--s-3)">
+      <h2 style="margin:0;flex:1">What is working</h2>
+      <button class="btn ghost grow-0 tap" id="insightRefresh" title="Look again">&#8635;</button>
+    </div>
+    <div id="insightBody"></div>
+    <div class="hint" id="insightNote"></div>
   </div>
 
   <div class="seg" id="trendSeg" style="margin-bottom:var(--s-4)">

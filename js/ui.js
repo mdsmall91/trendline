@@ -14,7 +14,7 @@
   /* Bumped by hand on each deploy, and shown under Setup → Version.
      Its only job is to let "it still looks old" be answered with a
      number instead of a guess. Keep it in step with CACHE in sw.js. */
-  var BUILD = '2026-09-10.33';
+  var BUILD = '2026-12-27.35';
 
   /* THE HALF-DEPLOYED PAGE
 
@@ -46,9 +46,9 @@
 
      The element named below has to exist in the CURRENT markup and be
      one this file would not work without. It was #quickAddCard until
-     that card was replaced by the insight card; a guard pointing at
+     that card was deleted, then the insight card; a guard pointing at
      something since deleted is a reload loop that ships silently. */
-  if (!$('insightCard')) {
+  if (!$('deficitBox')) {
     var RELOADED = 'tl.staleShell';
     var tried = false;
     try { tried = !!sessionStorage.getItem(RELOADED); } catch (e) {}
@@ -134,7 +134,16 @@
     };
 
     var intake = Store.intakeMap();
-    var tdee = WL.estimateTDEE({ trend: series, intake: intake, profile: profile });
+    /* Burn is read up to yesterday, from finished days only, so the
+       target holds still while today is being logged. */
+    var today = WL.todayKey(), yesterday = WL.addDays(today, -1);
+    var statuses = WL.dayStatuses(intake, Store.dayMarks(), today);
+    var counted = WL.countedIntake(intake, statuses);
+    var lastWeighed = pts.length ? pts[pts.length - 1].date : null;
+    var tdee = WL.estimateTDEE({
+      trend: series, intake: counted, profile: profile,
+      end: lastWeighed && lastWeighed < yesterday ? lastWeighed : yesterday
+    });
     var target = WL.dailyTarget({
       tdee: tdee.tdee, goalRateLbPerWk: st.goalRateLbPerWk,
       profile: profile, floorKcal: st.floorKcal
@@ -165,16 +174,20 @@
       targetKcal: target.target, weightLb: basisLb,
       proteinPerLb: st.proteinPerLb, fatPerLb: st.fatPerLb
     });
-    /* Training credit is computed here but deliberately NOT fed into
-       estimateTDEE. That estimate measures what the body actually did
-       with the food it got, training included; adding an allowance into
-       the measurement would make the measurement chase itself. The
-       credit belongs to the day's budget, not to the metabolism.
+    /* Exercise buys food only while burn is a formula. A measured burn
+       already includes the training, so the credit goes to zero. */
+    var measured = tdee.method === 'adaptive';
+    var training = WL.dayTraining(Store.workoutsFor(day), profile, measured);
 
-       It self-corrects over weeks anyway: eat the credit, and if it was
-       too generous the trend slows, the measured burn falls, and the
-       target comes down on its own. */
-    var training = WL.dayTraining(Store.workoutsFor(day), profile);
+    /* The seven days ending on the one being read, or the day before
+       it if that one is not finished yet. */
+    var deficit = WL.averageDeficit({
+      end: statuses[day] === 'counted' ? day : WL.addDays(day, -1),
+      intake: counted, burn: tdee.tdee,
+      extra: measured ? null : function (k) {
+        return WL.dayTraining(Store.workoutsFor(k), profile, false).credit;
+      }
+    });
 
     var rate = WL.trendRate(series, 21);
     var projection = (hasWeight && typeof st.goalWeight === 'number' && rate !== null)
@@ -186,6 +199,7 @@
       currentTrend: currentTrend, lastRaw: lastRaw, basisLb: basisLb,
       intake: intake, tdee: tdee, target: target, macros: macros,
       rate: rate, projection: projection, training: training, profile: profile,
+      statuses: statuses, deficit: deficit, measured: measured,
       engine: Store.engineEntries()
     };
   }
@@ -264,8 +278,8 @@
     $('weightDoneVal').textContent = weighed ? fmt(d.weight, 1) + ' lb' : '';
     $('weightForm').hidden = weighed && !weightOpen;
 
-    renderInsights(D);
-
+    renderDeficit(D, eaten.kcal);
+    renderDayState(D);
 
     var log = $('foodLog');
     if (!lines.length) {
@@ -312,6 +326,67 @@
 
     if (document.activeElement !== $('dayNote')) $('dayNote').value = (d && d.note) || '';
   }
+
+  function balance(n) {
+    return fmt(Math.abs(n)) + (n < 0 ? ' surplus' : ' deficit');
+  }
+
+  function pace(lbPerWk) {
+    return Math.abs(lbPerWk) < 0.05 ? 'holding steady'
+      : (lbPerWk > 0 ? 'losing ' : 'gaining ') + fmt(Math.abs(lbPerWk), 1) + ' lb/wk';
+  }
+
+  /* Today is a fact in progress; the week is the number to act on. */
+  function renderDeficit(D, eaten) {
+    $('deficitBox').hidden = !D.hasWeight;
+    if (!D.hasWeight) return;
+
+    var status = D.statuses[day], burn = D.tdee.tdee + D.training.credit;
+    $('deficitDayLabel').textContent = status === 'open' ? 'If you stop eating now'
+      : (day === WL.todayKey() ? 'Today' : 'This day');
+    $('deficitDay').textContent = !status ? 'nothing logged'
+      : (status === 'partial' || status === 'low') ? 'partly logged'
+      : balance(burn - eaten);
+
+    var w = D.deficit;
+    $('deficitWeek').textContent = w.average === null
+      ? w.days + ' of ' + w.need + ' days needed' : balance(w.average);
+    $('deficitGoal').textContent = balance(D.tdee.tdee - D.target.target);
+
+    var parts = [];
+    if (w.average !== null) parts.push('Food log says ' + pace(w.lbPerWk));
+    if (D.rate !== null) parts.push('scale trend says ' + pace(-D.rate));
+    var line = parts.join(' · ');
+    if (line) line = line.charAt(0).toUpperCase() + line.slice(1) + '.';
+    if (!D.measured) line += ' Burn is still a formula estimate.';
+    $('deficitPace').textContent = line.trim();
+  }
+
+  var DAY_STATE = {
+    open:    { text: '', btn: 'Done logging today', to: true },
+    counted: { text: 'Counted in your average.', btn: 'I missed something', to: false },
+    partial: { text: 'Partly logged, so it is not counted.', btn: 'Count it', to: true },
+    low:     { text: 'Looks partly logged, so it is not counted.', btn: 'That was everything', to: true }
+  };
+
+  function renderDayState(D) {
+    var s = DAY_STATE[D.statuses[day]];
+    $('dayState').hidden = !s;
+    if (!s) return;
+    var closedToday = day === WL.todayKey() && D.statuses[day] === 'counted';
+    $('dayStateText').textContent = s.text;
+    $('dayStateText').hidden = !s.text;
+    $('dayStateBtn').textContent = closedToday ? 'Reopen' : s.btn;
+    /* Reopening today clears the mark, so it goes back to being a day
+       in progress rather than one flagged as incomplete. */
+    $('dayStateBtn').dataset.to = closedToday ? '' : String(s.to);
+  }
+
+  $('dayStateBtn').addEventListener('click', function () {
+    var to = this.dataset.to;
+    Store.setDayLogged(day, to === 'true' ? true : to === 'false' ? false : null);
+    render();
+  });
 
   /* Says out loud where the target came from. A number you cannot
      explain is a number you stop trusting in week three — so this text
@@ -849,7 +924,7 @@
       notes.push('Ten weigh-ins is roughly where the trend stops lying. You have ' + D.pts.length + '.');
     }
     if (D.tdee.method === 'baseline' && D.pts.length >= 10) {
-      notes.push('Still on the formula because food logging is under 75% of days. The adaptive number needs the intake side to be honest.');
+      notes.push('Still on the formula because under 75% of days have a full food log. The adaptive number needs the intake side to be honest.');
     }
     if (D.tdee.clamped) {
       notes.push('The measured burn came out physiologically implausible and has been clamped. Usually that means a mistyped weight or a week of under-logging.');
@@ -961,13 +1036,14 @@
         if (w.kind === 'steps') steps += (w.steps || 0); else sessions++;
       });
     }
-    var credit = Math.round(total * WL.EXERCISE_CREDIT);
+    var credit = D.measured ? 0 : Math.round(total * WL.EXERCISE_CREDIT);
 
     $('trainTrendStats').innerHTML = [
       { k: 'Days trained', v: String(active), n: 'of the last 30' },
       { k: 'Sessions', v: String(sessions), n: 'not counting steps' },
       { k: 'Worked off', v: fmt(total), n: 'net calories' },
-      { k: 'Given back', v: '+' + fmt(credit), n: 'as food' }
+      D.measured ? { k: 'Given back', v: '0', n: 'already in your burn' }
+        : { k: 'Given back', v: '+' + fmt(credit), n: 'as food' }
     ].map(function (x) {
       return '<div class="stat"><div class="k">' + esc(x.k) + '</div><div class="v">' + esc(x.v) +
         '</div><div class="n">' + esc(x.n) + '</div></div>';
@@ -1308,7 +1384,7 @@
     var t = D.training;
     $('trainStats').innerHTML = [
       { k: 'Worked off', v: D.hasWeight ? fmt(t.gross) : '\u2014', n: 'net calories' },
-      { k: 'Added to today', v: D.hasWeight ? '+' + fmt(t.credit) : '\u2014', n: 'half of it' },
+      { k: 'Added to today', v: D.hasWeight ? '+' + fmt(t.credit) : '\u2014', n: D.measured ? 'already in your burn' : 'half of it' },
       { k: 'Sessions', v: String(sessions.length), n: stepRec ? 'plus steps' : '' },
       { k: 'Eat up to', v: D.hasWeight ? fmt(D.target.target + t.credit) : '\u2014', n: 'cal today' }
     ].map(function (x) {
@@ -1317,8 +1393,9 @@
     }).join('');
 
     $('trainNote').textContent = 'Every number here is net \u2014 what the activity cost above sitting ' +
-      'still for the same minutes, because your measured burn already counts the sitting. ' +
-      'Half of it comes back as food.';
+      'still for the same minutes. ' + (D.measured
+        ? 'Your measured burn already includes your training, so none of it is added to your food.'
+        : 'Half of it comes back as food until your burn is measured from your own log.');
 
     $('trainToday').hidden = trainView !== 'today';
     $('trainWorkouts').hidden = trainView !== 'workouts';
@@ -2304,6 +2381,7 @@
     renderWater();
     renderMicros();
     renderTrend(D);
+    renderInsights(D);
     renderTrain(D);
     renderFoods();
     renderHabits(D);

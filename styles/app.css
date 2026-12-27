@@ -173,6 +173,18 @@ body {
 .budget .split b { display: block; font-size: 1.0625rem; color: var(--text);
   font-weight: 600; font-family: var(--font-mono); }
 
+.deficit { margin-top: var(--s-4); padding-top: var(--s-3);
+  border-top: 1px solid var(--border); text-align: left; }
+.deficit .drow { display: flex; justify-content: space-between; align-items: baseline;
+  gap: var(--s-3); padding: var(--s-1) 0; font-size: 0.875rem; color: var(--text-muted); }
+.deficit .drow b { font-family: var(--font-mono); font-weight: 500; color: var(--text);
+  text-align: right; font-variant-numeric: tabular-nums; }
+.deficit .main { font-size: 1rem; color: var(--text); }
+.deficit .main b { font-weight: 700; color: var(--text-strong); }
+.daystate { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
+.daystate .hint { flex: 1; margin: 0; }
+.daystate .hint[hidden] + .btn { flex: 1; }
+
 .bar { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin-top: var(--s-4); }
 .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px;
   transition: width 0.25s ease; }
@@ -636,7 +648,7 @@ code {
 /* =============================================================
    WHAT IS WORKING
 
-   One to three findings under the calorie number. The sentence leads;
+   One to three findings on the Trend tab. The sentence leads;
    the evidence under it is smaller but never hidden, because the day
    counts are what separate this from a horoscope.
 

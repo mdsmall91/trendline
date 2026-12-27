@@ -236,6 +236,76 @@ var WL = (function () {
   }
 
   /* ---------------------------------------------------------------
+     WHICH DAYS COUNT
+
+     A half-logged day is worse than a missing one: it reads as a day
+     you barely ate, and drags the measured burn and the target down.
+
+     marks  { date: true | false }   true  = "that was everything"
+                                     false = "there was more"
+     Unmarked, today is open and a past day counts, unless it sits
+     under half of your usual day, which is nearly always a forgotten
+     dinner. A mark beats the guess in either direction.
+
+     Returns { date: 'counted' | 'open' | 'partial' | 'low' }.
+     --------------------------------------------------------------- */
+
+  var LOW_DAY = 0.5, LOW_DAY_MIN = 7;
+
+  function dayStatuses(intake, marks, today) {
+    var m = marks || {}, from = addDays(today, -28);
+    var usual = Object.keys(intake).filter(function (k) {
+      return k >= from && k < today && intake[k] > 0 && m[k] !== false;
+    }).map(function (k) { return intake[k]; }).sort(function (a, b) { return a - b; });
+    var mid = usual.length >> 1;
+    var median = usual.length < LOW_DAY_MIN ? 0
+      : (usual.length % 2 ? usual[mid] : (usual[mid - 1] + usual[mid]) / 2);
+
+    var out = {};
+    Object.keys(intake).forEach(function (k) {
+      if (!(intake[k] > 0)) return;
+      if (m[k] === true) out[k] = 'counted';
+      else if (m[k] === false) out[k] = 'partial';
+      else if (k >= today) out[k] = 'open';
+      else out[k] = intake[k] < median * LOW_DAY ? 'low' : 'counted';
+    });
+    return out;
+  }
+
+  function countedIntake(intake, statuses) {
+    var out = {};
+    Object.keys(intake).forEach(function (k) {
+      if (statuses[k] === 'counted') out[k] = intake[k];
+    });
+    return out;
+  }
+
+  /* ---------------------------------------------------------------
+     DEFICIT
+
+     Burn minus intake, averaged over the counted days in the seven
+     ending on `end`. Under four of them it returns no average: two
+     good days are not a week. `extra` is optional per-day burn, used
+     only while burn is a formula that has not seen your training.
+     --------------------------------------------------------------- */
+
+  var DEFICIT_MIN_DAYS = 4;
+
+  function averageDeficit(opts) {
+    var sum = 0, n = 0;
+    for (var i = 0; i < 7; i++) {
+      var k = addDays(opts.end, -i), v = opts.intake[k];
+      if (!(v > 0)) continue;
+      n++;
+      sum += opts.burn + (opts.extra ? opts.extra(k) : 0) - v;
+    }
+    var enough = n >= DEFICIT_MIN_DAYS;
+    var avg = enough ? sum / n : null;
+    return { days: n, need: DEFICIT_MIN_DAYS, average: avg,
+      lbPerWk: enough ? avg * 7 / KCAL_PER_LB : null };
+  }
+
+  /* ---------------------------------------------------------------
      TARGETS
      --------------------------------------------------------------- */
 
@@ -472,7 +542,10 @@ var WL = (function () {
      and belongs in the target; the burn is a measurement and belongs
      in the record. Blending them would make it impossible to change
      the policy later without rewriting history. */
-  function dayTraining(workouts, profile) {
+  /* `measured` is true once burn comes from your own log. That number
+     already contains your training, so handing any of it back counts
+     it twice and quietly eats the deficit. */
+  function dayTraining(workouts, profile, measured) {
     var list = workouts || [];
     var raw = 0;
     for (var i = 0; i < list.length; i++) raw += workoutKcal(list[i], profile);
@@ -484,7 +557,7 @@ var WL = (function () {
     return {
       count: list.length,
       gross: gross,
-      credit: Math.round(gross * EXERCISE_CREDIT)
+      credit: measured ? 0 : Math.round(gross * EXERCISE_CREDIT)
     };
   }
 
@@ -551,6 +624,7 @@ var WL = (function () {
     MET: MET, EXERCISE_CREDIT: EXERCISE_CREDIT,
     metKcal: metKcal, stepsKcal: stepsKcal,
     workoutKcal: workoutKcal, dayTraining: dayTraining,
+    dayStatuses: dayStatuses, countedIntake: countedIntake, averageDeficit: averageDeficit,
     parseSets: parseSets, setsToText: setsToText, setsVolume: setsVolume,
     toKey: toKey, fromKey: fromKey, addDays: addDays,
     daysBetween: daysBetween, todayKey: todayKey,

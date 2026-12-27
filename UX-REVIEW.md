@@ -135,7 +135,7 @@ most likely to be logged right now, then Food, then macros, weight, water,
 micronutrients, habits, note. Weight folds to one line once it is in.
 Water shows two quick amounts with the rest behind *More*.
 
-**The slot under the budget now holds findings, not foods.** One to
+**A card on the Trend tab now holds findings.** One to
 three of them: which of the things you do travel with the trend
 actually moving. The app computes them and refuses most of them; the
 model only writes the survivors into a sentence.
@@ -239,7 +239,7 @@ Beyond anything else you find:
 - The amount editor is one sheet doing four jobs — a new lookup result, a
   library food at an unusual amount, a logged line being corrected, and the
   serving-weight question. Does it still read as one thing?
-- Quick add takes the space directly under the calorie number. Is that the
+- The deficit takes the space directly under the calorie number. Is that the
   right trade against the Food composer sitting at the fold?
 
 ---
